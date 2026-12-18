@@ -1,0 +1,16 @@
+.vs/
+.idea/
+bin/
+obj/
+*.user
+*.suo
+.env
+.env.*
+*.db
+*.db-*
+*.log
+/Mods/
+/Saves/
+/ModLibrary/
+/Modpacks/
+/secrets/
