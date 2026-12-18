@@ -389,11 +389,15 @@ class DesktopTests
         if (!live && !readOnly)
         {
             string log = Path.Combine(root, "sample.log");
-            var sample = new LocalMod { Name = "Demo", Version = "1.2.0", Sources = new[] { "Nexus:42" } };
+            var sample = new LocalMod { Id = "Demo", Name = "Demo", Version = "1.2.0", Sources = new[] { "Nexus:42" } };
             File.WriteAllText(log, "[12:00:00 ALERT SMAPI]    Demo 1.10.0: https://www.nexusmods.com/stardewvalley/mods/42");
             if (!Manager.UpdatesFor(new[] { sample }, log).Contains("→ 1.10.0")) throw new Exception("version ordering");
             sample.Sources = new[] { "Nexus:43" };
             if (Manager.UpdatesFor(new[] { sample }, log).Contains("→")) throw new Exception("source mismatch");
+            if (!Manager.OnlineResult("[{\"id\":\"Demo\",\"errors\":[]}]", sample).Contains("未返回")) throw new Exception("empty suggestion");
+            if (!Manager.OnlineResult("[{\"id\":\"Demo\",\"suggestedUpdate\":{\"version\":\"1.9.0\"}}]", sample).Contains("1.9.0")) throw new Exception("version");
+            if (!Manager.OnlineResult("[{\"id\":\"Else\"}]", sample).Contains("未收到")) throw new Exception("wrong id");
+            Console.WriteLine("PASS online response classification");
             Console.WriteLine("PASS update ordering and source identity");
         }
         var app = new Application();

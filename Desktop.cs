@@ -410,7 +410,7 @@ class Manager
                     "StardewValley", "ErrorLogs", "SMAPI-latest.txt");
                 var scope = rows.Select(r => r.Mod).ToArray();
                 string result = await Task.Run(() => UpdatesFor(scope, log));
-                Dialog("更新提示 · " + (pack ?? "本地模组库"), result, null, null);
+                UpdateDialog(result);
             });
         };
         Btn("Report").Click += delegate {
@@ -590,6 +590,65 @@ class Manager
         Btn("Launch").IsEnabled = game.ApiMissing.Length == 0;
         Text("Status", library ? "勾选模组后创建独立副本，必需前置会自动加入。" :
             game.ApiMissing.Length > 0 ? "SMAPI 不完整，请查看检测详情。" : "启动此包不会更改默认选择。");
+    }
+
+    internal static string OnlineResult(string response, LocalMod mod)
+    {
+        var parser = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var data = parser.Deserialize<Dictionary<string,object>[]>(response);
+        var entry = data.SingleOrDefault(x => x.ContainsKey("id") &&
+            String.Equals(x["id"] as string, mod.Id, StringComparison.OrdinalIgnoreCase));
+        if (entry == null) return "未收到匹配的模组信息";
+        object field;
+        if (entry.TryGetValue("errors", out field) && field is System.Collections.ICollection &&
+            ((System.Collections.ICollection)field).Count > 0) return "服务返回错误，暂时无法确认版本";
+        if (!entry.TryGetValue("suggestedUpdate", out field) || field == null)
+            return "未返回更新建议，无法确认是否为最新版";
+        var suggestion = field as Dictionary<string,object>;
+        if (suggestion == null || !suggestion.ContainsKey("version")) return "无法解析推荐版本";
+        string version = suggestion["version"] as string;
+        if (String.IsNullOrWhiteSpace(version)) return "未提供推荐版本";
+        return "SMAPI 推荐版本  " + version + (suggestion.ContainsKey("url") ? "\n" + suggestion["url"] : "");
+    }
+
+    static string QueryUpdate(string body)
+    {
+        var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://smapi.io/api/v3.0/mods");
+        request.AllowAutoRedirect = false;
+        request.Timeout = request.ReadWriteTimeout = 12000;
+        request.Method = "POST";
+        request.ContentType = "application/json";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(body);
+        request.ContentLength = bytes.Length;
+        using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
+        using (var response = request.GetResponse())
+        using (var reader = new StreamReader(response.GetResponseStream())) return reader.ReadToEnd();
+    }
+
+    void UpdateDialog(string local)
+    {
+        var row = mods.SelectedItem as ModRow;
+        if (row == null || row.Mod.Sources.Length == 0)
+        {
+            Dialog("更新提示", (row == null ? "请选择模组" : row.Title + " 未声明更新来源") + "\n\n" + local, null, null);
+            return;
+        }
+        var mod = row.Mod;
+        var payload = new { mods = new[] { new { id = mod.Id, updateKeys = mod.Sources, installedVersion = mod.Version } },
+            apiVersion = Program.DisplayVersion(game.ApiVersion), gameVersion = Program.DisplayVersion(game.GameVersion), platform = "Windows" };
+        string body = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload);
+        string header = mod.Name + "   ·   本地 " + mod.Version;
+        string preview = "点击下方按钮，仅向 smapi.io 发送本次所选模组的信息。"
+            + "\n" + mod.Id + "  ·  " + String.Join(", ", mod.Sources)
+            + "\nWindows  ·  游戏 " + payload.gameVersion + "  ·  SMAPI " + payload.apiVersion;
+        Dialog(header, preview + "\n\n" + local, "联网查询此模组", async () => {
+            string result;
+            try { result = OnlineResult(await Task.Run(() => QueryUpdate(body)), mod); }
+            catch (System.Net.WebException e) { result = "联网查询失败，请稍后重试。\n" + e.Message; }
+            catch (Exception) { result = "响应格式无法识别，暂时无法确认版本。"; }
+            Dialog(header, result + "\n\n" + local, null, null);
+            Text("Status", "查询结束");
+        });
     }
 
     internal static string UpdatesFor(IEnumerable<LocalMod> mods, string log)
