@@ -25,7 +25,8 @@ class Desktop
 class ModRow
 {
     internal LocalMod Mod;
-    public string Title { get { return Mod.Name; } }
+    internal string[] Label = new[] { "", "" };
+    public string Title { get { return (Label[0] == "" ? Mod.Name : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
     public string Version { get { return Mod.Version; } }
     public string Author { get { return Mod.Author; } }
     public Visibility Choice { get; set; }
@@ -58,6 +59,249 @@ class Manager
     void Text(string name, string value) { Get<TextBlock>(name).Text = value; }
     void Visible(string name, bool on) { Get<FrameworkElement>(name).Visibility = on ? Visibility.Visible : Visibility.Collapsed; }
 
+    readonly string labelFile;
+    Dictionary<string,string[]> labels;
+    List<ModRow> rows = new List<ModRow>();
+
+    internal static Dictionary<string,string[]> ReadLabels(string path)
+    {
+        var result = new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase);
+        if (File.Exists(path))
+        {
+            var parser = new System.Web.Script.Serialization.JavaScriptSerializer();
+            foreach (var pair in parser.Deserialize<Dictionary<string,string[]>>(File.ReadAllText(path)))
+            {
+                if (pair.Value == null || pair.Value.Length < 2 || pair.Value.Any(s => s == null))
+                    throw new InvalidDataException("别名文件格式无效");
+                result.Add(pair.Key, pair.Value);
+            }
+        }
+        return result;
+    }
+
+    string[] LabelFor(string id)
+    {
+        string[] pair;
+        return labels.TryGetValue(id, out pair) ? pair : new[] { "", "" };
+    }
+
+    void CloseLabels()
+    {
+        Visible("LabelLayer", false);
+        Get<Grid>("Shell").IsEnabled = true;
+    }
+
+    readonly List<string> tags = new List<string>();
+
+    void DrawTags()
+    {
+        var chips = Get<WrapPanel>("Chips");
+        chips.Children.Clear();
+        foreach (string tag in tags)
+        {
+            var chip = new Button { Content = tag + "  ×", ToolTip = "移除标签", Margin = new Thickness(0,0,6,4), Padding = new Thickness(9,4,9,4) };
+            chip.Click += delegate { tags.Remove(tag); DrawTags(); };
+            chips.Children.Add(chip);
+        }
+    }
+
+    bool AddTag()
+    {
+        var box = Get<ComboBox>("Category");
+        var entries = box.Text.Split(',', '，', '、').Select(s => s.Trim().TrimStart('#').Trim()).Where(s => s.Length > 0).ToArray();
+        if (entries.Any(s => s.Length > 30)) { Text("LabelError", "每个标签最多 30 个字符"); return false; }
+        foreach (var entry in entries)
+            if (!tags.Contains(entry, StringComparer.OrdinalIgnoreCase)) tags.Add(entry);
+        box.SelectedIndex = -1;
+        box.Text = "";
+        Text("LabelError", "");
+        DrawTags();
+        return true;
+    }
+
+    readonly Dictionary<string,bool> owners = new Dictionary<string,bool>();
+    IEnumerable<CheckBox> OwnerBoxes { get { return Get<StackPanel>("OwnerItems").Children.OfType<CheckBox>(); } }
+
+    readonly Dictionary<string,string> ownerInfo = new Dictionary<string,string>();
+
+    DockPanel OwnerRow(string name)
+    {
+        var panel = new DockPanel { Height = 30, LastChildFill = true, ToolTip = name };
+        var info = new TextBlock { Text = ownerInfo[name], FontSize = 12, Foreground = Brushes.SeaGreen,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10,0,4,0) };
+        DockPanel.SetDock(info, Dock.Right);
+        panel.Children.Add(info);
+        panel.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold });
+        panel.Tag = name;
+        return panel;
+    }
+
+    readonly Dictionary<string,string> blocked = new Dictionary<string,string>();
+    void OwnerSummary()
+    {
+        var list = Get<StackPanel>("Membership").Children;
+        list.Clear();
+        var warnings = new List<string>();
+        foreach (var box in OwnerBoxes)
+        {
+            string name = (string)box.Tag;
+            bool pending = box.IsChecked.HasValue && owners[name] != box.IsChecked;
+            string prefix = pending ? (box.IsChecked == true ? "待加入" : "待移出") : "";
+            if (pending && blocked.ContainsKey(name))
+            {
+                prefix = "无法移出";
+                warnings.Add(name + " · " + blocked[name]);
+            }
+            var panel = OwnerRow(name);
+            var info = (TextBlock)panel.Children[0];
+            if (pending)
+            {
+                info.Text = prefix + "    " + info.Text;
+                info.Foreground = box.IsChecked == true ? Brushes.DarkGreen : Brushes.Firebrick;
+            }
+            box.Content = panel;
+            if (box.IsChecked != false || pending)
+            {
+                var summary = OwnerRow(name);
+                var right = (TextBlock)summary.Children[0];
+                right.Text = info.Text;
+                right.Foreground = info.Foreground;
+                list.Add(summary);
+            }
+        }
+        Text("OwnerWarning", String.Join(Environment.NewLine, warnings));
+        Btn("SaveLabels").IsEnabled = warnings.Count == 0;
+        if (list.Count == 0) list.Add(new TextBlock { Text = "尚未加入整合包" });
+    }
+
+    async Task LoadOwners(string id)
+    {
+        var state = await Task.Run(() => {
+            var result = new Dictionary<string,bool?>();
+            ownerInfo.Clear();
+            blocked.Clear();
+            string current = store.Current();
+            foreach (string n in store.Names())
+            {
+                try
+                {
+                    var entries = store.Inspect(n).Mods;
+                    result[n] = entries.Any(m => String.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
+                    if (result[n] == true)
+                    {
+                        var dependent = entries.FirstOrDefault(m => m.Dependencies.Any(d => d.Required &&
+                            String.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)));
+                        if (entries.Count == 1) blocked[n] = "至少保留一个模组，请先加入其他模组。";
+                        else if (dependent != null) blocked[n] = dependent.Name + " 仍需要此模组。";
+                    }
+                    ownerInfo[n] = (store.Pinned(n) ? "★ 置顶    " : "") + (n == current ? "默认    " : "") + entries.Count + " 个模组";
+                }
+                catch (Exception) { result[n] = null; ownerInfo[n] = "无法核对"; }
+            }
+            return result;
+        });
+        owners.Clear();
+        var items = Get<StackPanel>("OwnerItems");
+        items.Children.Clear();
+        foreach (var entry in state)
+        {
+            if (entry.Value.HasValue) owners.Add(entry.Key, entry.Value.Value);
+            var box = new CheckBox { Tag = entry.Key, IsChecked = entry.Value, IsEnabled = entry.Value.HasValue,
+                Content = OwnerRow(entry.Key), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(7,3,2,3), VerticalContentAlignment = VerticalAlignment.Center };
+            box.Checked += delegate { OwnerSummary(); };
+            box.Unchecked += delegate { OwnerSummary(); };
+            items.Children.Add(box);
+        }
+        if (state.Count == 0) items.Children.Add(new TextBlock { Text = "请先创建整合包" });
+        OwnerSummary();
+    }
+
+    async Task OpenLabels()
+    {
+        var row = mods.SelectedItem as ModRow;
+        if (row == null) return;
+        var pair = LabelFor(row.Mod.Id);
+        Text("Original", row.Mod.Name + "   ·   " + row.Mod.Id);
+        Text("LabelError", "");
+        Get<TextBox>("Alias").Text = pair[0];
+        var category = Get<ComboBox>("Category");
+        category.ItemsSource = labels.Values.SelectMany(v => v.Skip(1)).Where(v => v != "").Distinct().OrderBy(v => v).ToArray();
+        category.Text = ""; tags.Clear(); tags.AddRange(pair.Skip(1).Where(v => v != "")); DrawTags();
+        Visible("OwnerSummaryView", true);
+        Visible("OwnerMenu", false);
+        Btn("EditOwners").ToolTip = "更改所属整合包";
+        await LoadOwners(row.Mod.Id);
+        Get<Grid>("Shell").IsEnabled = false;
+        Visible("LabelLayer", true);
+        Get<TextBox>("Alias").Focus();
+    }
+
+    async Task SaveLabels()
+    {
+        var row = (ModRow)mods.SelectedItem;
+        string id = row.Mod.Id;
+        string alias = Get<TextBox>("Alias").Text.Trim();
+        if (!AddTag()) return;
+        var values = new[] { alias }.Concat(tags.DefaultIfEmpty("")).ToArray();
+        var changes = OwnerBoxes.Where(b => b.IsChecked.HasValue && owners[(string)b.Tag] != b.IsChecked)
+            .ToDictionary(b => (string)b.Tag, b => b.IsChecked == true);
+        if (changes.Count > 0)
+        {
+            await Task.Run(() => store.SetMembership(id, changes));
+
+        }
+        labels = await Task.Run(() => {
+            Directory.CreateDirectory(Path.GetDirectoryName(labelFile));
+            var updated = ReadLabels(labelFile);
+            if (alias == "" && values[1] == "") updated.Remove(id);
+            else updated[id] = values;
+            string temp = labelFile + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(temp, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(updated));
+                if (File.Exists(labelFile)) File.Replace(temp, labelFile, null);
+                else File.Move(temp, labelFile);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+            return updated;
+        });
+        CloseLabels();
+        if (pack != null && changes.ContainsKey(pack)) { await ShowMods(pack); return; }
+        RefreshLabels();
+        mods.SelectedItem = row;
+        mods.ScrollIntoView(row);
+        Describe();
+        Text("Status", "已保存备注、标签和所属整合包。");
+    }
+
+    void RefreshLabels()
+    {
+        foreach (var row in rows) row.Label = LabelFor(row.Mod.Id);
+        var filter = Get<ComboBox>("Filter");
+        filter.ItemsSource = new[] { "全部标签", "无标签" }.Concat(rows.SelectMany(r => r.Label.Skip(1))
+            .Where(v => v != "").Distinct().OrderBy(v => v).Select(v => "· " + v)).ToArray();
+        filter.SelectedIndex = 0;
+        Get<TextBox>("Query").Clear();
+        FilterRows();
+    }
+
+    void FilterRows()
+    {
+        var filter = Get<ComboBox>("Filter");
+        string q = Get<TextBox>("Query").Text.Trim();
+        string group = filter.SelectedItem as string;
+        var shown = rows.Where(r => (filter.SelectedIndex <= 0 ||
+            (filter.SelectedIndex == 1 ? r.Label[1] == "" : r.Label.Skip(1).Any(v => "· " + v == group))) &&
+            (r.Title + " " + r.Mod.Name + " " + r.Mod.Author + " " + r.Mod.Id).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        mods.ItemsSource = shown;
+        Btn("Edit").IsEnabled = shown.Count > 0;
+        if (shown.Count > 0) mods.SelectedIndex = 0;
+        else Text("Details", "");
+        Text("Empty", shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
+    }
+
     internal Manager(string data, string mockGame)
     {
         storage = Path.Combine(data, "Modpacks");
@@ -71,8 +315,42 @@ class Manager
         packs = Get<ListBox>("Packs");
         mods = Get<ListBox>("Mods");
         editor = Get<TextBox>("Editor");
+        labelFile = Path.Combine(data, "labels.json");
+        labels = new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase);
+
+        mods.AddHandler(Button.ClickEvent, new RoutedEventHandler((s,e) => {
+            var pencil = e.OriginalSource as Button;
+            if (pencil == null || (string)pencil.Tag != "Pencil") return;
+            e.Handled = true;
+            mods.SelectedItem = pencil.DataContext;
+            Run(OpenLabels);
+        }));
+        Btn("EditOwners").Click += delegate {
+            bool editing = Get<ScrollViewer>("OwnerMenu").Visibility != Visibility.Visible;
+            Visible("OwnerSummaryView", !editing);
+            Visible("OwnerMenu", editing);
+            Btn("EditOwners").ToolTip = editing ? "收起选择" : "更改所属整合包";
+        };
+        Btn("AddTag").Click += delegate { AddTag(); };
+        Get<ComboBox>("Category").PreviewKeyDown += (s,e) => {
+            if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; AddTag(); }
+        };
+        Btn("DismissLabels").Click += delegate { CloseLabels(); };
+        Btn("SaveLabels").Click += delegate { Run(SaveLabels); };
+        Get<TextBox>("Query").TextChanged += delegate { FilterRows(); };
+        Get<ComboBox>("Filter").SelectionChanged += delegate { FilterRows(); };
         games.SelectionChanged += delegate {
             if (!updating && games.SelectedItem != null) Run(() => SelectGame(((GameRow)games.SelectedItem).Game));
+        };
+        packs.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowAction));
+
+        packs.ItemContainerGenerator.StatusChanged += delegate {
+            if (store == null || packs.ItemContainerGenerator.Status != System.Windows.Controls.Primitives.GeneratorStatus.ContainersGenerated) return;
+            foreach (string item in packs.Items)
+            {
+                var row = packs.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem;
+                if (row != null) row.Tag = store.Pinned(item) ? "pinned" : null;
+            }
         };
         packs.SelectionChanged += delegate {
             if (!updating && packs.SelectedItem != null) Run(() => ShowMods((string)packs.SelectedItem));
@@ -102,7 +380,7 @@ class Manager
         Btn("Launch").Click += delegate {
             string name = pack;
             Dialog("启动「" + name + "」？", "仅运行来源可信的模组。此次启动不会更改默认包。\n\n" +
-                store.ModsPath(name) + "\n\n" + String.Join("\n", mods.Items.Cast<ModRow>().Select(m => m.Title + "   " + m.Version)),
+                store.ModsPath(name) + "\n\n" + String.Join("\n", rows.Select(m => m.Title + "   " + m.Version)),
                 "确认启动", async () => {
                     CloseDialog();
                     LastPid = 0;
@@ -142,7 +420,8 @@ class Manager
         catch (Exception ex)
         {
             Text("Status", ex.Message);
-            if (Get<Grid>("ManageLayer").IsVisible) Text("ManageError", ex.Message);
+            if (Get<Grid>("LabelLayer").IsVisible) Text("LabelError", ex.Message);
+            else if (Get<Grid>("ManageLayer").IsVisible) Text("ManageError", ex.Message);
             else if (Get<Grid>("Shade").IsVisible) Text("Warning", ex.Message);
             else Dialog("操作未完成", ex.Message, null, null);
         }
@@ -202,7 +481,7 @@ class Manager
         updating = true;
         packs.ItemsSource = null;
         updating = false;
-        mods.ItemsSource = null;
+        rows.Clear();  mods.ItemsSource = null;
         Text("DefaultPack", "");
         Text("Heading", "本地模组库");
         Text("Summary", "");
@@ -231,7 +510,7 @@ class Manager
         bool library = pack == null;
         Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
-        mods.ItemsSource = null;
+        rows.Clear();  mods.ItemsSource = null;
         Text("Heading", name ?? "本地模组库");
         Text("Summary", "");
         Text("Empty", "未读取到模组");
@@ -251,10 +530,11 @@ class Manager
             (issues.Length == 0 ? "未发现清单问题。" : String.Join("\n", issues));
         Text("Summary", String.Format("{0} 个模组     ·     重复 ID  {1}     ·     缺少前置  {2}     ·     读取异常  {3}     ·     跳过  {4}",
             scan.Mods.Count, scan.Duplicates.Count, scan.Missing.Count, scan.Errors.Count, scan.Skipped.Count));
-        mods.ItemsSource = scan.Mods.Select(m => new ModRow { Mod = m,
+        labels = ReadLabels(labelFile);
+        rows = scan.Mods.Select(m => new ModRow { Mod = m,
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
-        if (scan.Mods.Count > 0) mods.SelectedIndex = 0;
+        RefreshLabels();
         Visible("Creation", library);
         Visible("Actions", !library); Visible("Manage", !library);
         Btn("Create").IsEnabled = scan.Mods.Count > 0;
@@ -268,7 +548,7 @@ class Manager
         var row = mods.SelectedItem as ModRow;
         if (row == null) return;
         var m = row.Mod;
-        Text("Details", m.Id + "   ·   " + m.Folder + "\n" + m.Description +
+        Text("Details", m.Name + "  ·  " + m.Id + "   ·   " + m.Folder + "\n" + m.Description +
             String.Concat(m.Dependencies.Select(d => "\n" + (d.Host ? "宿主" : d.Required ? "必需" : "可选") +
                 "  " + d.Id + (d.Minimum == "" ? "" : " ≥ " + d.Minimum))));
     }
@@ -276,7 +556,7 @@ class Manager
     async Task Create()
     {
         string name = Get<TextBox>("PackName").Text.Trim();
-        var ids = mods.Items.Cast<ModRow>().Where(m => m.Chosen).Select(m => m.Mod.Id).ToArray();
+        var ids = rows.Where(m => m.Chosen).Select(m => m.Mod.Id).ToArray();
         Text("Status", "正在复制模组和必需依赖…");
         await Task.Run(() => store.Create(name, ids));
         Get<TextBox>("PackName").Clear();
@@ -291,8 +571,92 @@ class Manager
         Text("Status", "就绪");
     }
 
-    async Task Manage(bool trash)
+    void RefreshSidebar(string selected)
     {
+        updating = true;
+        try
+        {
+            var names = store.Names();
+            packs.ItemsSource = names;
+            packs.SelectedItem = selected;
+            Visible("NoPacks", names.Length == 0);
+            Text("DefaultPack", "默认  ·  " + (store.Current() ?? "未设置"));
+        }
+        finally { updating = false; }
+    }
+
+    void RowAction(object sender, RoutedEventArgs args)
+    {
+        var button = args.OriginalSource as Button;
+        if (button == null || Busy) return;
+        var name = button.DataContext as string;
+        if (name == null) return;
+        args.Handled = true;
+        if ((string)button.Tag == "pin")
+        {
+            Run(async () => {
+                bool pin = !store.Pinned(name);
+                await Task.Run(() => store.Pin(name, pin));
+                RefreshSidebar(pack);
+                packs.ScrollIntoView(name);
+                Text("Status", name + (pin ? " 已置顶" : " 已取消置顶"));
+            });
+            return;
+        }
+        if ((string)button.Tag == "delete")
+        {
+            Dialog("删除「" + name + "」？", "整合包和配置将移入回收站，可以恢复。", "移入回收站", async () => {
+                await Task.Run(() => store.Archive(name));
+                CloseDialog();
+                if (name == pack) await ShowMods(null);
+                else RefreshSidebar(pack);
+                Text("Status", "「" + name + "」已移入回收站");
+            });
+            return;
+        }
+        var menu = new ContextMenu { PlacementTarget = button,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MinWidth = 144 };
+        foreach (string label in new[] { "编辑模组", "重命名", "复制整合包", "设为默认" })
+        {
+            var item = new MenuItem { Header = label, Padding = new Thickness(9,6,12,6) };
+            item.Click += delegate {
+                Run(async () => {
+                    if (label == "设为默认")
+                    {
+                        await Task.Run(() => store.Switch(name));
+                        RefreshSidebar(pack);
+                        Text("Status", "默认整合包已保存。");
+                        return;
+                    }
+                    await Manage(false, name);
+                    if (label == "重命名" || label == "复制整合包")
+                    {
+                        bool rename = label == "重命名";
+                        Visible("Apply", false);
+                        Visible("Archive", false);
+                        Visible("Rename", rename);
+                        Visible("Duplicate", !rename);
+                        Visible("Choices", !rename);
+                        Text("ManageTitle", label + " · " + name);
+                        Text("ManageHelp", rename ? "请输入新名称。" : "填写副本名称，可调整勾选的模组。");
+                        var target = Get<TextBox>("Target");
+                        if (!rename) target.Text = name + " 副本";
+                        target.SelectAll();
+                        await Window.Dispatcher.InvokeAsync(new Action(() => target.Focus()));
+                    }
+                });
+            };
+            menu.Items.Add(item);
+        }
+        button.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    string managedName;
+    async Task Manage(bool trash, string requested = null)
+    {
+        managedName = requested ?? this.pack;
+        string pack = managedName;
         var choices = Get<ListBox>("Choices");
         choices.Items.Clear();
         var target = Get<TextBox>("Target");
@@ -320,7 +684,7 @@ class Manager
             {
                 bool included = mod.Folder.StartsWith(store.ModsPath(pack) + "\\", StringComparison.OrdinalIgnoreCase);
                 choices.Items.Add(new CheckBox { Tag = mod.Id, IsChecked = included,
-                    Content = mod.Name + "    " + mod.Version + "    ·    " + mod.Id + (included ? "    已在包内" : "") });
+                    Content = new ModRow { Mod = mod, Label = LabelFor(mod.Id) }.Title + "    " + mod.Version + "    ·    " + mod.Id + (included ? "    已在包内" : "") });
             }
         }
         Visible("ManageLayer", true);
@@ -330,7 +694,7 @@ class Manager
 
     async Task Change(string operation)
     {
-        string name = pack;
+        string name = managedName;
         string target = Get<TextBox>("Target").Text.Trim();
         string[] selected = Get<ListBox>("Choices").Items.Cast<CheckBox>().Where(c => c.IsChecked == true)
             .Select(c => (string)c.Tag).ToArray();

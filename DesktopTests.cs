@@ -83,6 +83,16 @@ class DesktopTests
         }
     }
 
+    static async Task Pencil(ListBox list, string id)
+    {
+        var item = list.Items.Cast<ModRow>().Single(m => m.Mod.Id == id);
+        list.ScrollIntoView(item);
+        list.UpdateLayout();
+        var pencil = Child<Button>(list.ItemContainerGenerator.ContainerFromItem(item));
+        pencil.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await WaitReady();
+    }
+
     static async Task MakePack(string name, params string[] ids)
     {
         var list = ui.Get<ListBox>("Mods");
@@ -134,6 +144,24 @@ class DesktopTests
         Assert(File.ReadAllText(Path.Combine(root, "game.txt")) == game, "isolated path cache");
         await Press("Refresh");
         Assert(list.Items.Count == (live ? 12 : 3), "library count " + list.Items.Count);
+        if (!live)
+        {
+            list.SelectedItem = list.Items.Cast<ModRow>().Single(m => m.Mod.Id == "Sample.Core");
+            await Pencil(list, "Sample.Core");
+            Assert(Child<TextBlock>(ui.Get<StackPanel>("Membership")).Text.Contains("尚未"), "no membership");
+            ui.Get<TextBox>("Alias").Text = "核心框架";
+            ui.Get<ComboBox>("Category").Text = "基础，框架，基础";
+            await Press("AddTag");
+            Assert(ui.Get<WrapPanel>("Chips").Children.Count == 2, "deduplicate tags");
+            await Press("SaveLabels");
+            Assert(Manager.ReadLabels(Path.Combine(root, "labels.json"))["sample.core"][0] == "核心框架", "alias persisted");
+            ui.Get<ComboBox>("Filter").SelectedIndex = 2;
+            Assert(list.Items.Count == 1, "category filter");
+            ui.Get<TextBox>("Query").Text = "Sample.Core";
+            Assert(list.Items.Count == 1 && ((ModRow)list.Items[0]).Title.Contains("核心框架"), "original name still searchable");
+            ui.Get<TextBox>("Query").Clear();
+            ui.Get<ComboBox>("Filter").SelectedIndex = 0;
+        }
         Snapshot("library");
         await Press("Report");
         Assert(ui.Get<TextBox>("Editor").Text.Contains("SMAPI"), "diagnostics");
@@ -144,6 +172,7 @@ class DesktopTests
         else await MakePack(name, "Sample.Farm");
         await Press("Switch");
         Assert(ui.Get<TextBlock>("DefaultPack").Text.Contains(name), "default selection");
+        if (!live) Assert(list.Items.Cast<ModRow>().Any(m => m.Title.Contains("核心框架")), "shared alias in pack");
         Snapshot("pack");
         list.SelectedItem = list.Items.Cast<ModRow>().Single(r => r.Mod.Id == id);
         await Press("Edit");
@@ -173,6 +202,38 @@ class DesktopTests
             await Press("Cancel");
             await Press("Library");
             await MakePack("模拟 联机", "Sample.Fishing");
+            await Pencil(list, "Sample.Fishing");
+            await Press("EditOwners");
+            var ownerList = ui.Get<StackPanel>("OwnerItems");
+            var first = ownerList.Children.Cast<CheckBox>().Single(b => (string)b.Tag == name);
+            Assert(first.IsChecked == false && ownerList.Children.Cast<CheckBox>().Count(b => b.IsChecked == true) == 1, "membership checkmarks");
+            first.IsChecked = true;
+            Assert(ownerList.IsVisible && !ui.Get<StackPanel>("Membership").IsVisible, "inline membership editing");
+            await Press("EditOwners");
+            Assert(!ownerList.IsVisible && ui.Get<StackPanel>("Membership").Children.OfType<DockPanel>().Select(d => (string)d.Tag).ToArray().Contains(name), "collapse retains changes");
+            await Press("SaveLabels");
+            await Pencil(list, "Sample.Fishing");
+            Assert(ownerList.Children.Cast<CheckBox>().All(b => b.IsChecked == true), "membership added and reloaded");
+            ownerList.Children.Cast<CheckBox>().Single(b => (string)b.Tag == name).IsChecked = false;
+            await Press("SaveLabels");
+            await Pencil(list, "Sample.Fishing");
+            Assert(!ui.Get<StackPanel>("Membership").Children.OfType<DockPanel>().Select(d => (string)d.Tag).ToArray().Contains(name), "membership removed");
+            await Press("DismissLabels");
+            await Pencil(list, id);
+            var membership = ui.Get<StackPanel>("Membership").Children.OfType<DockPanel>().Select(d => (string)d.Tag).ToArray();
+            Assert(membership.Contains(name) && membership.Contains("模拟 联机"), "both owning packs");
+            await Press("EditOwners");
+            var required = ownerList.Children.Cast<CheckBox>().Single(b => (string)b.Tag == name);
+            required.IsChecked = false;
+            Assert(!ui.Get<Button>("SaveLabels").IsEnabled && ui.Get<TextBlock>("OwnerWarning").Text.Contains("Sample.Farm"), "dependent identified before save");
+            required.IsChecked = true;
+            Assert(ui.Get<Button>("SaveLabels").IsEnabled, "undo restores save");
+            await Press("EditOwners");
+            Snapshot("tags");
+            var chips = ui.Get<WrapPanel>("Chips");
+            ((Button)chips.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Press("SaveLabels");
+            Assert(Manager.ReadLabels(Path.Combine(root, "labels.json"))[id].SequenceEqual(new[] {"核心框架", "框架"}), "remove single tag");
             list.SelectedItem = list.Items.Cast<ModRow>().Single(r => r.Mod.Id == id);
             await Press("Edit");
             Assert(editor.Text.Contains(":0"), "second pack isolated");
@@ -215,7 +276,7 @@ class DesktopTests
                 ui.Get<TextBlock>("DefaultPack").Text.Contains("未设置"), "archive clears default");
             await Press("Trash");
             var deleted = ui.Get<ComboBox>("Deleted");
-            Assert(deleted.Items.Count == 2, "backup and removed pack available");
+            Assert(deleted.Items.Count == 4, "backup and removed pack available");
             deleted.SelectedItem = deleted.Items.Cast<ComboBoxItem>().Single(i => i.Content.ToString().StartsWith("改名"));
             target.Text = name;
             await Press("Restore");
@@ -225,6 +286,29 @@ class DesktopTests
             Assert(ui.Get<TextBlock>("Heading").Text == "已恢复", "restore as new name");
             ui.Get<ListBox>("Packs").SelectedItem = name;
             await WaitReady();
+            var sidebar = ui.Get<ListBox>("Packs");
+            var other = "模拟 联机";
+            sidebar.ScrollIntoView(other);
+            sidebar.UpdateLayout();
+            var otherRow = (ListBoxItem)sidebar.ItemContainerGenerator.ContainerFromItem(other);
+            var tools = (Button)((StackPanel)Child<Button>(otherRow).Parent).Children[2];
+            tools.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitReady();
+            Assert((string)sidebar.Items[0] == other && (string)sidebar.SelectedItem == name, "pin other row without switching");
+            sidebar.UpdateLayout();
+            otherRow = (ListBoxItem)sidebar.ItemContainerGenerator.ContainerFromItem(other);
+            var actions = (StackPanel)Child<Button>(otherRow).Parent;
+            var more = (Button)actions.Children[1];
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var menu = more.ContextMenu;
+            menu.IsOpen = false;
+            ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await WaitReady();
+            Assert(target.Text == other && (string)sidebar.SelectedItem == name, "rename targets unselected row");
+            await Press("Back");
+            ((Button)actions.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Press("Accept");
+            Assert(!sidebar.Items.Contains(other) && (string)sidebar.SelectedItem == name, "delete targets unselected row");
         }
         await Press("Launch");
         Assert(ui.LastPid == 0, "launch needs confirmation");

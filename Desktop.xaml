@@ -90,7 +90,37 @@
       <Button Name="Trash" DockPanel.Dock="Bottom" Content="回收站" Margin="0,10,0,0"/><TextBlock DockPanel.Dock="Bottom" Name="DefaultPack" FontSize="12" Foreground="#567268" TextTrimming="CharacterEllipsis" Margin="8,10,0,2"/>
       <Grid>
        <ListBox Name="Packs" AutomationProperties.Name="整合包列表">
-        <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/></DataTemplate></ListBox.ItemTemplate>
+        <ListBox.ItemTemplate>
+         <DataTemplate>
+          <DockPanel Background="Transparent" Height="26" Margin="-4,-3">
+           <StackPanel Name="Tools" Orientation="Horizontal" DockPanel.Dock="Right" Visibility="Collapsed">
+            <StackPanel.Resources>
+             <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+              <Setter Property="Padding" Value="0"/><Setter Property="Width" Value="26"/>
+              <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="14"/>
+              <Setter Property="Background" Value="Transparent"/><Setter Property="Focusable" Value="False"/>
+              <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#C5E0D2"/></Trigger></Style.Triggers>
+             </Style>
+            </StackPanel.Resources>
+            <Button Name="DeleteRow" Tag="delete" Content="&#xE74D;" ToolTip="删除" Foreground="#A13B32" AutomationProperties.Name="删除" Visibility="Collapsed"/>
+            <Button Name="MoreRow" Tag="more" Content="&#xE712;" ToolTip="更多操作" AutomationProperties.Name="更多操作" Visibility="Collapsed"/>
+            <Button Name="Pin" Tag="pin" FontFamily="Segoe UI Symbol" FontSize="19" Content="☆" ToolTip="置顶" AutomationProperties.Name="置顶"/>
+           </StackPanel>
+           <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/>
+          </DockPanel>
+          <DataTemplate.Triggers>
+           <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+            <Setter TargetName="Tools" Property="Visibility" Value="Visible"/><Setter TargetName="DeleteRow" Property="Visibility" Value="Visible"/><Setter TargetName="MoreRow" Property="Visibility" Value="Visible"/>
+           </DataTrigger>
+           <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+            <Setter TargetName="Tools" Property="Visibility" Value="Visible"/><Setter TargetName="DeleteRow" Property="Visibility" Value="Visible"/><Setter TargetName="MoreRow" Property="Visibility" Value="Visible"/>
+           </DataTrigger>
+           <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="pinned">
+            <Setter TargetName="Pin" Property="Content" Value="★"/><Setter TargetName="Pin" Property="ToolTip" Value="取消置顶"/><Setter TargetName="Tools" Property="Visibility" Value="Visible"/><Setter TargetName="Pin" Property="Foreground" Value="#EFB600"/>
+           </DataTrigger>
+          </DataTemplate.Triggers>
+         </DataTemplate>
+        </ListBox.ItemTemplate>
        </ListBox>
        <TextBlock Name="NoPacks" Margin="9,6" TextWrapping="Wrap" LineHeight="23" Foreground="#647D71" Text="在本地模组库勾选模组，填写名称后创建第一个整合包。"/>
       </Grid>
@@ -106,14 +136,20 @@
        </StackPanel>
        <TextBlock Name="Heading" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
-      <TextBlock Grid.Row="1" Name="Summary" Margin="1,7,0,9" FontSize="13" Foreground="#506D61" TextWrapping="Wrap"/>
+      <StackPanel Grid.Row="1"><TextBlock Name="Summary" Margin="1,7,0,9" FontSize="13" Foreground="#506D61" TextWrapping="Wrap"/>
+      <DockPanel Grid.Row="1" Margin="0,0,0,8">
+
+       <ComboBox Name="Filter" Width="123" DockPanel.Dock="Right" VerticalContentAlignment="Center" Margin="8,0,0,0"/>
+       <TextBlock Text="搜索" VerticalAlignment="Center" Margin="0,0,8,0"/>
+       <TextBox Name="Query" ToolTip="搜索原名、备注名、标签、作者或 ID"/>
+      </DockPanel></StackPanel>
       <Grid Grid.Row="2">
        <ListBox Name="Mods" AutomationProperties.Name="模组列表">
         <ListBox.ItemTemplate><DataTemplate>
          <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
           <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding Choice}" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.Name="{Binding Title}"/>
-          <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+          <DockPanel Grid.Column="1"><Button DockPanel.Dock="Right" Tag="Pencil" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE70F;" Background="Transparent" Padding="8,4" Margin="4,-3,8,-3" ToolTip="编辑备注名与标签，查看所属整合包" AutomationProperties.Name="编辑备注名与标签"/><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/></DockPanel>
           <TextBlock Grid.Column="2" Text="{Binding Version}" Foreground="#297058" TextTrimming="CharacterEllipsis"/>
           <TextBlock Grid.Column="3" Text="{Binding Author}" Foreground="#607469" TextTrimming="CharacterEllipsis"/>
          </Grid>
@@ -160,6 +196,37 @@
      </StackPanel>
      <ListBox Name="Choices" SelectionMode="Single"/>
     </DockPanel>
+   </Border>
+  </Grid>
+  <Grid Name="LabelLayer" Background="#880F3029" Visibility="Collapsed">
+   <Border Background="White" CornerRadius="12" Padding="24" Width="460" VerticalAlignment="Center">
+    <StackPanel>
+     <TextBlock Text="备注名与标签" FontSize="19" FontWeight="Bold"/>
+     <TextBlock Name="Original" TextWrapping="Wrap" Margin="0,8,0,16"/>
+     <TextBlock Text="备注名 · 留空恢复原名"/>
+     <TextBox Name="Alias" MaxLength="60" Margin="0,6,0,12"/>
+     <TextBlock Text="标签 · 输入后按回车或点击添加"/>
+     <DockPanel Margin="0,6,0,8">
+      <Button Name="AddTag" Content="添加" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+      <ComboBox Name="Category" IsEditable="True" IsTextSearchEnabled="False" Padding="8"/>
+     </DockPanel>
+     <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto"><WrapPanel Name="Chips"/></ScrollViewer>
+     <StackPanel Orientation="Horizontal" Margin="0,8,0,5">
+      <TextBlock Text="所属整合包" FontWeight="Bold" VerticalAlignment="Center"/>
+      <Button Name="EditOwners" FontFamily="Segoe MDL2 Assets" Content="&#xE70F;" Padding="7,5" Margin="8,0,0,0" ToolTip="更改所属整合包" AutomationProperties.Name="更改所属整合包"/>
+     </StackPanel>
+     <ScrollViewer Name="OwnerSummaryView" MaxHeight="110" VerticalScrollBarVisibility="Auto"><StackPanel Name="Membership" Margin="0,0,0,6"/></ScrollViewer>
+     <ScrollViewer Name="OwnerMenu" Visibility="Collapsed" MaxHeight="110" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
+      <StackPanel Name="OwnerItems"/>
+     </ScrollViewer>
+     <ScrollViewer MaxHeight="42" VerticalScrollBarVisibility="Auto"><TextBlock Name="OwnerWarning" Foreground="#A33F29" TextWrapping="Wrap"/></ScrollViewer>
+     <TextBlock Text="本地库和所有整合包共用此设置。" Foreground="#506D61"/>
+     <TextBlock Name="LabelError" Foreground="#A33F29" TextWrapping="Wrap"/>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Name="DismissLabels" Content="取消" Margin="0,0,8,0"/>
+      <Button Name="SaveLabels" Style="{StaticResource Primary}" Content="保存"/>
+     </StackPanel>
+    </StackPanel>
    </Border>
   </Grid>
   <Grid Name="Shade" Background="#880F3029" Visibility="Collapsed">

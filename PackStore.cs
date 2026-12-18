@@ -47,6 +47,21 @@ class PackStore
         return Path.Combine(root, name, "Mods");
     }
 
+    public bool Pinned(string name)
+    {
+        return File.Exists(Path.Combine(Path.GetDirectoryName(ModsPath(name)), ".pinned"));
+    }
+
+    public void Pin(string name, bool on)
+    {
+        string dir = Path.GetDirectoryName(ModsPath(name));
+        RejectLink(root);
+        RejectLink(dir);
+        string marker = Path.Combine(dir, ".pinned");
+        if (!on && File.Exists(marker)) File.Delete(marker);
+        if (on && !File.Exists(marker)) using (File.Open(marker, FileMode.CreateNew)) { }
+    }
+
     public string[] Names()
     {
         if (!Directory.Exists(root)) return new string[0];
@@ -54,7 +69,7 @@ class PackStore
         return new DirectoryInfo(root).GetDirectories()
             .Where(d => !d.Name.StartsWith(".") && (d.Attributes & FileAttributes.ReparsePoint) == 0 &&
                 Directory.Exists(Path.Combine(d.FullName, "Mods")))
-            .Select(d => d.Name).OrderBy(n => n, Ids).ToArray();
+            .Select(d => d.Name).OrderByDescending(Pinned).ThenBy(n => n, Ids).ToArray();
     }
 
     public string Current()
@@ -253,7 +268,51 @@ class PackStore
         return existing.Concat(Library().Mods.Where(m => !ids.Contains(m.Id))).ToList();
     }
 
-    public void Revise(string name, string target, string[] ids)
+    public void SetMembership(string id, Dictionary<string,bool> changes)
+    {
+        var plans = new Dictionary<string,string[]>();
+        var libraryMods = Library().Mods;
+        foreach (var change in changes)
+        {
+            var mods = Inspect(change.Key).Mods;
+            var ids = new HashSet<string>(mods.Select(m => m.Id), Ids);
+            if (ids.Contains(id) == change.Value) continue;
+            if (change.Value)
+            {
+                Resolve(mods.Concat(libraryMods.Where(m => !ids.Contains(m.Id))), new[] { id });
+                ids.Add(id);
+            }
+            else
+            {
+                if (ids.Count == 1) throw new InvalidDataException(change.Key + " 至少需要保留一个模组。");
+                var parent = mods.FirstOrDefault(m => m.Dependencies.Any(d => d.Required && Ids.Equals(d.Id, id)));
+                if (parent != null) throw new InvalidDataException(change.Key + " 中的 " + parent.Name + " 仍需要此前置。");
+                ids.Remove(id);
+            }
+            plans.Add(change.Key, ids.ToArray());
+        }
+        var completed = new Stack<KeyValuePair<string,string>>();
+        try
+        {
+            foreach (var plan in plans)
+            {
+                var backup = Revise(plan.Key, null, plan.Value);
+                completed.Push(new KeyValuePair<string,string>(plan.Key, backup));
+            }
+        }
+        catch
+        {
+            foreach (var done in completed)
+            {
+                var dest = Path.GetDirectoryName(ModsPath(done.Key));
+                Directory.Move(dest, Path.Combine(root, ".trash-" + Guid.NewGuid().ToString("N") + "-" + done.Key));
+                Directory.Move(done.Value, dest);
+            }
+            throw;
+        }
+    }
+
+    public string Revise(string name, string target, string[] ids)
     {
         bool replace = target == null;
         var existing = Inspect(name).Mods;
@@ -289,10 +348,12 @@ class PackStore
                 throw new InvalidDataException("模组清单已变化，请重新扫描");
             File.WriteAllText(Path.Combine(stage, "selection.json"),
                 new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(actual.Mods.Select(m => m.Id).ToArray()));
+            if (replace && Pinned(name)) File.WriteAllText(Path.Combine(stage, ".pinned"), "");
             if (replace) Directory.Move(source, backup);
             try { Directory.Move(stage, dest); }
             catch { if (replace) Directory.Move(backup, source); throw; }
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+        return replace ? backup : null;
     }
 }
