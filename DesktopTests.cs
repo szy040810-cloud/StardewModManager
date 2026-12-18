@@ -168,6 +168,19 @@ class DesktopTests
             batch[0].Mod.Sources = new[] { "Nexus:1" };
             batch[1].Mod.Sources = new[] { "Nexus:2" };
             int calls = 0;
+            batch[1].Result = "有可用更新";
+            ui.SimulatedCheck = m => {
+                calls++;
+                var stop = ui.Get<Button>("Cancel");
+                if (stop.IsEnabled) stop.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+                return "无法确认";
+            };
+            await Press("Batch");
+            await Press("Accept");
+            Assert(calls == 1 && batch[0].Result == "无法确认" && batch[1].Result == "有可用更新" &&
+                ui.Get<TextBox>("Editor").Text.Contains("未检查 1") && ui.Get<TextBox>("Editor").Text.Contains("可更新 0"), "stop excludes previous results");
+            await Press("Cancel");
+            calls = 0;
             ui.SimulatedCheck = m => {
                 if (++calls == 1) throw new IOException("offline");
                 return "有可用更新";
@@ -182,6 +195,18 @@ class DesktopTests
             Assert(calls == 2 && batch[0].Result == "无法确认" && batch[1].Result == "有可用更新" &&
                 batch[2].Result == null, "batch skips missing sources and survives failure");
             await Press("Cancel");
+        }
+        if (!live)
+        {
+            var only = ui.Get<CheckBox>("OnlyUpdates");
+            only.IsChecked = true;
+            only.RaiseEvent(new System.Windows.RoutedEventArgs(CheckBox.ClickEvent));
+            Assert(list.Items.Count == 1 && ((ModRow)list.SelectedItem).Result == "有可用更新", "filter updates");
+            ui.Get<TextBox>("Query").Text = "no-match-xyz";
+            Assert(list.Items.Count == 0, "combine search and updates");
+            ui.Get<TextBox>("Query").Clear();
+            only.IsChecked = false;
+            only.RaiseEvent(new System.Windows.RoutedEventArgs(CheckBox.ClickEvent));
         }
         Snapshot("library");
         await Press("Report");

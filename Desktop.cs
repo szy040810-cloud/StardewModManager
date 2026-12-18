@@ -328,12 +328,14 @@ class Manager
         var filter = Get<ComboBox>("Filter");
         string q = Get<TextBox>("Query").Text.Trim();
         string group = filter.SelectedItem as string;
-        var shown = rows.Where(r => (pack != null || Get<CheckBox>("Unassigned").IsChecked != true || !assigned.Contains(r.Mod.Id)) && (filter.SelectedIndex <= 0 ||
+        var selected = mods.SelectedItem as ModRow;
+        bool only = Get<CheckBox>("OnlyUpdates").IsChecked == true;
+        var shown = rows.Where(r => (!only || r.Result == "有可用更新") && (pack != null || Get<CheckBox>("Unassigned").IsChecked != true || !assigned.Contains(r.Mod.Id)) && (filter.SelectedIndex <= 0 ||
             (filter.SelectedIndex == 1 ? r.Label[1] == "" : r.Label.Skip(1).Any(v => "· " + v == group))) &&
             (r.Title + " " + r.Mod.Name + " " + r.Mod.Author + " " + r.Mod.Id).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         mods.ItemsSource = shown;
         Btn("Edit").IsEnabled = shown.Count > 0;
-        if (shown.Count > 0) mods.SelectedIndex = 0;
+        if (shown.Count > 0) mods.SelectedItem = shown.Contains(selected) ? selected : shown[0];
         else Text("Details", "");
         Text("Empty", shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
     }
@@ -443,7 +445,16 @@ class Manager
                     }
                 });
         };
-        Btn("Cancel").Click += delegate { CloseDialog(); };
+        Get<CheckBox>("OnlyUpdates").Click += delegate { FilterRows(); };
+        Btn("Cancel").Click += delegate {
+            if (!Busy) CloseDialog();
+            else if (checkingBatch)
+            {
+                stopBatch = true;
+                Btn("Cancel").Content = "正在等待当前项完成…";
+                Btn("Cancel").IsEnabled = false;
+            }
+        };
         Btn("Accept").Click += delegate { if (accept != null) Run(accept); };
         Btn("Manage").Click += delegate { Run(() => Manage(false)); };
         Btn("Trash").Click += delegate { Run(() => Manage(true)); };
@@ -717,6 +728,7 @@ class Manager
     }
 
     internal Func<LocalMod,string> SimulatedCheck = null;
+    bool checkingBatch, stopBatch;
     void BatchDialog()
     {
         var scope = mods.Items.Cast<ModRow>().ToArray();
@@ -737,31 +749,50 @@ class Manager
             var notes = new List<string>();
             var editorBox = Get<TextBox>("Editor");
             Visible("Accept", false);
-            foreach (var row in targets)
+            var cancel = Btn("Cancel");
+            var original = cancel.Content;
+            checkingBatch = true;
+            stopBatch = false;
+            cancel.Content = "当前项完成后停止";
+            Window.IsEnabled = true;
+            try
             {
-                var mod = row.Mod;
-                editorBox.Text = "正在检查 " + (notes.Count + 1) + " / " + targets.Length + "   " + mod.Name;
-                string state = "无法确认";
-                string detail = "";
-                try
+                foreach (var row in targets)
                 {
-                    if (SimulatedCheck != null) state = SimulatedCheck(mod);
-                    else
+                    var mod = row.Mod;
+                    if (stopBatch) break;
+                    editorBox.Text = "正在检查 " + (notes.Count + 1) + " / " + targets.Length + "   " + mod.Name;
+                    string state = "无法确认";
+                    string detail = "";
+                    try
                     {
-                        var payload = new { mods = new[] { new { id = mod.Id, updateKeys = mod.Sources, installedVersion = mod.Version } },
-                            apiVersion = api, gameVersion = version, platform = "Windows" };
-                        string body = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload);
-                        detail = await Task.Run(() => CheckRelease(mod, body, out state));
+                        if (SimulatedCheck != null) state = SimulatedCheck(mod);
+                        else
+                        {
+                            var payload = new { mods = new[] { new { id = mod.Id, updateKeys = mod.Sources, installedVersion = mod.Version } },
+                                apiVersion = api, gameVersion = version, platform = "Windows" };
+                            string body = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload);
+                            detail = await Task.Run(() => CheckRelease(mod, body, out state));
+                        }
                     }
+                    catch (Exception ex) { state = "无法确认"; detail = ex.Message; }
+                    row.Result = state;
+                    notes.Add(mod.Name + "  " + mod.Version + "  ·  " + state + "\n" + detail);
                 }
-                catch (Exception ex) { state = "无法确认"; detail = ex.Message; }
-                row.Result = state;
-                notes.Add(mod.Name + "  " + mod.Version + "  ·  " + state + "\n" + detail);
             }
-            mods.Items.Refresh();
-            int updates = targets.Count(r => r.Result == "有可用更新");
-            int unknown = targets.Count(r => r.Result == "无法确认");
-            string summary = "可更新 " + updates + "    已是最新 " + (targets.Length - updates - unknown) +
+            finally
+            {
+                checkingBatch = false;
+                cancel.Content = original;
+                cancel.IsEnabled = true;
+            }
+            FilterRows();
+            var completed = targets.Take(notes.Count);
+            int remaining = targets.Length - notes.Count;
+            int updates = completed.Count(r => r.Result == "有可用更新");
+            int unknown = completed.Count(r => r.Result == "无法确认");
+            string summary = (remaining > 0 ? "已停止，本次已检查 " + notes.Count + "，未检查 " + remaining + "\n" : "") +
+                "可更新 " + updates + "    已是最新 " + (notes.Count - updates - unknown) +
                 "    无法确认 " + unknown + "    无来源 " + skipped;
             Dialog("批量检查结果", summary + "\n\n" + String.Join("\n\n", notes), null, null);
             Text("Status", summary);
@@ -797,8 +828,7 @@ class Manager
             }
             catch (Exception) { result = "响应格式无法识别，暂时无法确认版本。"; }
             row.Result = state;
-            mods.Items.Refresh();
-            mods.SelectedItem = row;
+            FilterRows();
             Dialog(header, state + "\n\n" + result + "\n\n" + local, null, null);
             Text("Status", "查询结束");
         });
