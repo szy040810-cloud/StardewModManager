@@ -48,6 +48,50 @@
    <Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="10"/>
    <Setter Property="BorderBrush" Value="#DEE5DC"/><Setter Property="BorderThickness" Value="1"/>
   </Style>
+   <Style x:Key="PackMenuEntry" TargetType="MenuItem">
+   <Setter Property="FontSize" Value="14"/>
+   <Setter Property="Foreground" Value="#245442"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Padding" Value="12,7"/>
+   <Setter Property="MinWidth" Value="148"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="MenuItem">
+      <Grid>
+       <Border x:Name="Tile" CornerRadius="5" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" Margin="2,1">
+        <DockPanel>
+         <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="›" Margin="14,0,0,0" Visibility="Collapsed"/>
+         <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+        </DockPanel>
+       </Border>
+       <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}" Placement="Right" AllowsTransparency="True" Focusable="False">
+        <Border CornerRadius="7" Padding="4" Background="#FCFEFB" BorderBrush="#C9DED3" BorderThickness="1">
+         <ItemsPresenter/>
+        </Border>
+       </Popup>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
+       <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Tile" Property="Background" Value="#DFEFE6"/></Trigger>
+       <Trigger Property="IsSubmenuOpen" Value="True"><Setter TargetName="Tile" Property="Background" Value="#DFEFE6"/></Trigger>
+       <Trigger Property="Header" Value="删除"><Setter Property="Foreground" Value="#B33D36"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="PackPopup" TargetType="ContextMenu">
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ContextMenu">
+      <Border Background="#FCFEFB" BorderBrush="#C9DED3" BorderThickness="1" Padding="4" CornerRadius="7">
+       <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
+      </Border>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
  </Window.Resources>
  <Grid Background="#F6F6EF">
   <Grid Name="Shell">
@@ -67,7 +111,7 @@
       <Path Fill="#F3E7BE" Data="M70,21 H79 V17 H92 V21 H99 V25 H70Z M196,12 H204 V8 H214 V12 H220 V16 H196Z"/>
      </Canvas>
      <StackPanel Margin="26,0" VerticalAlignment="Center">
-      <TextBlock Text="星露谷模组管理器" FontSize="23" FontWeight="Bold" Foreground="White"/>
+      <StackPanel Orientation="Horizontal"><Image Name="JunimoLogo" Width="32" Height="32" Margin="0,0,9,0" RenderOptions.BitmapScalingMode="NearestNeighbor"/><TextBlock Text="星露谷模组管理器" FontSize="23" FontWeight="Bold" Foreground="White"/></StackPanel>
       <TextBlock Name="Versions" Foreground="#C1E4D2" Margin="0,4,0,0" Text="正在定位游戏…"/>
      </StackPanel>
     </Grid>
@@ -86,7 +130,18 @@
     <Border Style="{StaticResource Card}" Padding="13">
      <DockPanel>
       <Button Name="Library" Content="本地模组库" DockPanel.Dock="Top" Style="{StaticResource Primary}" Padding="10,11"/>
-      <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="我的整合包" Margin="9,22,0,10"/>
+      <StackPanel DockPanel.Dock="Top" Margin="0,14,0,6">
+       <DockPanel>
+        <Button Name="PackOptions" DockPanel.Dock="Right" Content="⋯" FontSize="18" Padding="0" Width="28" Height="28" ToolTip="编辑或删除整合包" AutomationProperties.Name="编辑或删除整合包"/>
+        <Button Name="NewPack" DockPanel.Dock="Right" Content="＋" FontSize="18" Width="28" Height="28" Padding="0" Margin="0,0,4,0" ToolTip="创建整合包" AutomationProperties.Name="创建整合包"/>
+        <TextBlock FontWeight="Bold" Text="我的整合包" VerticalAlignment="Center" Margin="6,0,0,0"/>
+       </DockPanel>
+       <StackPanel Name="Creation" Visibility="Collapsed" Margin="0,8,0,0">
+        <TextBox Name="PackName" MaxLength="48" AutomationProperties.Name="整合包名称"/>
+        <TextBlock Text="在本地库勾选模组后创建" FontSize="12" Margin="0,5"/>
+        <Button Name="Create" Style="{StaticResource Primary}" Content="创建整合包" Padding="5,6"/>
+       </StackPanel>
+      </StackPanel>
       <Button Name="Account" DockPanel.Dock="Bottom" Content="登录 Nexus Mods" Margin="0,10,0,0"/><Button Name="Trash" DockPanel.Dock="Bottom" Content="回收站" Margin="0,10,0,0"/><TextBlock DockPanel.Dock="Bottom" Name="DefaultPack" FontSize="12" Foreground="#567268" TextTrimming="CharacterEllipsis" Margin="8,10,0,2"/>
       <Grid>
        <ListBox Name="Packs" AutomationProperties.Name="整合包列表">
@@ -150,7 +205,14 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
           <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding Choice}" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.Name="{Binding Title}"/>
           <DockPanel Grid.Column="1"><Button DockPanel.Dock="Right" Tag="Pencil" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE70F;" Background="Transparent" Padding="8,4" Margin="4,-3,8,-3" ToolTip="编辑备注名与标签，查看所属整合包" AutomationProperties.Name="编辑备注名与标签"/><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/></DockPanel>
-          <TextBlock Grid.Column="2" Text="{Binding Version}" ToolTip="{Binding Version}" Foreground="#297058" TextTrimming="CharacterEllipsis"/>
+          <Grid Grid.Column="2">
+  <TextBlock Grid.Column="2" Text="{Binding Version}" ToolTip="{Binding Version}" Foreground="#297058" TextTrimming="CharacterEllipsis"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Result}" Value="有可用更新"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+    <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Result}" Value="有可用更新"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+    <TextBlock Text="{Binding LocalVersion}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+    <Button Tag="RowUpgrade" Content="有可用更新" Background="#18734B" Foreground="White" Padding="5,3" FontSize="12" Cursor="Hand" ToolTip="更新此模组"/>
+  </StackPanel>
+</Grid>
           <TextBlock Grid.Column="3" Text="{Binding Author}" Foreground="#607469" TextTrimming="CharacterEllipsis"/>
          </Grid>
         </DataTemplate></ListBox.ItemTemplate>
@@ -160,14 +222,14 @@
       <Border Grid.Row="3" Background="#F4F7F2" CornerRadius="6" Padding="12,9" Margin="0,10,0,12">
        <ScrollViewer MaxHeight="76" VerticalScrollBarVisibility="Auto"><TextBlock Name="Details" TextWrapping="Wrap" FontSize="13" Foreground="#426356"/></ScrollViewer>
       </Border>
-      <DockPanel Name="Creation" Grid.Row="4">
-       <Button DockPanel.Dock="Right" Name="Create" Style="{StaticResource Primary}" Content="创建整合包" Margin="10,0,0,0"/>
-       <TextBlock Text="整合包名称" VerticalAlignment="Center" Margin="0,0,12,0"/>
-       <TextBox Name="PackName" MaxLength="48" AutomationProperties.Name="整合包名称"/>
+
+      <DockPanel Name="LibraryStart" Grid.Row="4" Visibility="Collapsed">
+       <Button Name="StartGame" DockPanel.Dock="Right" Content="▶   启动游戏" Style="{StaticResource Primary}" Padding="20,9"/>
+       <TextBlock Name="StartTarget" VerticalAlignment="Center" FontWeight="Bold" Foreground="#286348" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
       </DockPanel>
       <DockPanel Name="Actions" Grid.Row="4" Visibility="Collapsed">
        <Button DockPanel.Dock="Right" Name="Launch" Style="{StaticResource Primary}" Content="▶   启动此包" Padding="20,9"/>
-       <StackPanel Orientation="Horizontal"><Button Name="Edit" Content="编辑配置"/><Button Name="Switch" Content="设为默认" Margin="8,0,0,0"/></StackPanel>
+       <StackPanel Orientation="Horizontal"><Button Name="Upgrade" Content="更新模组" Padding="8,6" Margin="0,0,6,0"/><Button Name="Edit" Content="编辑配置"/><Button Name="Switch" Content="设为默认" Margin="8,0,0,0"/></StackPanel>
       </DockPanel>
      </Grid>
     </Border>

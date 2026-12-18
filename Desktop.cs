@@ -28,6 +28,7 @@ class ModRow
     internal string[] Label = new[] { "", "" };
     public string Title { get { return (Label[0] == "" ? Mod.Name : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
     public string Result { get; set; }
+    public string LocalVersion { get { return Mod.Version; } }
     public string Version { get { return Mod.Version + "  " + (Result ?? (Mod.Sources.Length == 0 ? "无更新来源" : "未检查")); } }
     public string Author { get { return Mod.Author; } }
     public Visibility Choice { get; set; }
@@ -40,7 +41,7 @@ class GameRow
     public string Path { get { return Game.Root; } }
 }
 
-class Manager
+partial class Manager
 {
     internal readonly Window Window;
     internal bool Busy;
@@ -347,6 +348,17 @@ class Manager
         locator = new GameLocatorService(Path.Combine(data, "game.txt"));
         using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Desktop.xaml"))
             Window = (Window)XamlReader.Load(stream);
+        using (var iconStream = typeof(Manager).Assembly.GetManifestResourceStream("Junimo.png"))
+        {
+            var logo = new System.Windows.Media.Imaging.BitmapImage();
+            logo.BeginInit();
+            logo.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            logo.StreamSource = iconStream;
+            logo.EndInit();
+            logo.Freeze();
+            Get<System.Windows.Controls.Image>("JunimoLogo").Source = logo;
+            Window.Icon = logo;
+        }
         Window.MaxHeight = SystemParameters.WorkArea.Height;
         Window.MaxWidth = SystemParameters.WorkArea.Width;
         games = Get<ComboBox>("Games");
@@ -422,6 +434,37 @@ class Manager
         Btn("Report").Click += delegate {
             Dialog("检测详情", report + "\n\n游戏定位\n" + String.Join("\n", locator.Diagnostics), null, null);
         };
+        Btn("NewPack").Click += delegate { Run(async () => {
+            if (game == null) throw new InvalidOperationException("请先定位游戏");
+            if (pack != null) await ShowMods(null);
+            bool open = !Get<StackPanel>("Creation").IsVisible;
+            Visible("Creation", open);
+            if (open) await Get<TextBox>("PackName").Dispatcher.InvokeAsync(new Action(() => Get<TextBox>("PackName").Focus()));
+        }); };
+        Btn("PackOptions").Click += delegate {
+            var menu = new ContextMenu { PlacementTarget = Btn("PackOptions"), Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            foreach (string target in packs.Items)
+            {
+                string chosen = target;
+                var entry = new MenuItem { Header = new TextBlock { Text = chosen } };
+                var edit = new MenuItem { Header = "编辑模组" };
+                edit.Click += delegate { Run(() => Manage(false, chosen)); };
+                var remove = new MenuItem { Header = "删除" };
+                remove.Click += delegate {
+                    Dialog("删除整合包", "将「" + chosen + "」移入回收站？可从回收站恢复。", "移入回收站", async () => {
+                        await Task.Run(() => store.Archive(chosen));
+                        CloseDialog();
+                        if (chosen == pack) await ShowMods(null);
+                        else { RefreshSidebar(pack); if (pack == null) { await UpdateMembershipFilter(); FilterRows(); } }
+                    });
+                };
+                entry.Items.Add(edit);
+                entry.Items.Add(remove);
+                menu.Items.Add(entry);
+            }
+            if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "暂无整合包", IsEnabled = false });
+            ShowPackMenu(menu);
+        };
         Btn("Create").Click += delegate { Run(Create); };
         Btn("Switch").Click += delegate { Run(async () => {
             await Task.Run(() => store.Switch(pack));
@@ -429,23 +472,24 @@ class Manager
             Text("Status", "默认整合包已保存。");
         }); };
         Btn("Edit").Click += delegate { Run(Edit); };
-        Btn("Launch").Click += delegate {
-            string name = pack;
-            Dialog("启动「" + name + "」？", "仅运行来源可信的模组。此次启动不会更改默认包。\n\n" +
-                store.ModsPath(name) + "\n\n" + String.Join("\n", rows.Select(m => m.Title + "   " + m.Version)),
-                "确认启动", async () => {
-                    CloseDialog();
-                    LastPid = 0;
-                    using (var process = GameLauncher.Start(store, name))
-                    {
-                        LastPid = process.Id;
-                        Text("Status", "正在运行「" + name + "」。请退出游戏后再切换或编辑。");
-                        await Task.Run(() => process.WaitForExit());
-                        Text("Status", "游戏已退出  ·  退出码 " + process.ExitCode);
-                    }
-                });
-        };
+        Btn("Launch").Click += delegate { ConfirmStart(pack, rows.Select(m => m.Title + "   " + m.Version)); };
+        Btn("StartGame").Click += delegate { Run(async () => {
+            string target = store.Current();
+            string[] details = target == null ? new string[0] : await Task.Run(() =>
+                ModScanner.Scan(store.ModsPath(target)).Mods.Select(m => m.Name + "   " + m.Version).ToArray());
+            ConfirmStart(target, details);
+        }); };
         Get<CheckBox>("OnlyUpdates").Click += delegate { FilterRows(); };
+        mods.AddHandler(Button.ClickEvent, new System.Windows.RoutedEventHandler((s,e) => {
+            var button = e.OriginalSource as Button;
+            if (button == null || !Object.Equals(button.Tag,"RowUpgrade")) return;
+            e.Handled = true;
+            var row = button.DataContext as ModRow;
+            if (Busy || row == null || row.Result != "有可用更新" || !mods.Items.Contains(row)) return;
+            mods.SelectedItem = row;
+            Run(Upgrade);
+        }));
+        Btn("Upgrade").Click += delegate { Run(Upgrade); };
         Btn("Account").Click += delegate { Account(); };
         Btn("Cancel").Click += delegate {
             if (!Busy) CloseDialog();
@@ -470,6 +514,25 @@ class Manager
             if (Busy) { e.Cancel = true; Text("Status", "请等待操作完成或先退出游戏。"); }
         };
         Window.Loaded += delegate { Run(() => Detect(false)); };
+    }
+
+    void ConfirmStart(string name, System.Collections.Generic.IEnumerable<string> details)
+    {
+        Dialog(name == null ? "启动原版游戏？" : "启动「" + name + "」？", name == null ? "直接启动 Stardew Valley，不加载 SMAPI 和模组。" : "仅运行来源可信的模组。此次启动不会更改默认包。\n\n" +
+                store.ModsPath(name) + "\n\n" + String.Join("\n", details),
+                "确认启动", async () => {
+                    CloseDialog();
+                    LastPid = 0;
+                    using (var process = name == null ? System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                        FileName = Path.Combine(game.Root, "Stardew Valley.exe"), WorkingDirectory = game.Root, UseShellExecute = false
+                    }) : GameLauncher.Start(store, name))
+                    {
+                        LastPid = process.Id;
+                        Text("Status", "正在运行「" + (name ?? "原版游戏") + "」。请退出游戏后再切换或编辑。");
+                        await Task.Run(() => process.WaitForExit());
+                        Text("Status", "游戏已退出  ·  退出码 " + process.ExitCode);
+                    }
+                });
     }
 
     async void Run(Func<Task> action)
@@ -550,7 +613,7 @@ class Manager
         Text("Heading", "本地模组库");
         Text("Summary", "");
         Text("Details", "");
-        Visible("Actions", false); Visible("Manage", false);
+        Visible("LibraryStart", false); Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
         Visible("NoPacks", false);
         Btn("Trash").IsEnabled = Btn("Remember").IsEnabled = Btn("Refresh").IsEnabled = Btn("Library").IsEnabled = game != null;
@@ -572,7 +635,7 @@ class Manager
     {
         pack = name;
         bool library = pack == null;
-        Visible("Actions", false); Visible("Manage", false);
+        Visible("LibraryStart", false); Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
         rows.Clear();  mods.ItemsSource = null;
         Text("Heading", name ?? "本地模组库");
@@ -587,6 +650,7 @@ class Manager
         updating = false;
         Visible("NoPacks", names.Length == 0);
         Text("DefaultPack", "默认  ·  " + (store.Current() ?? "未设置"));
+        Text("StartTarget", store.Current() == null ? "原版游戏（未设置默认整合包）" : "默认整合包  ·  " + store.Current());
         var scan = await Task.Run(() => library ? store.Library() : store.Inspect(name));
         var issues = scan.Errors.Concat(scan.Duplicates).Concat(scan.Missing).Concat(scan.Skipped).ToArray();
         report = (game.ApiMissing.Length == 0 ? "SMAPI 组件完整" : "SMAPI 缺少 " + String.Join(", ", game.ApiMissing)) +
@@ -600,8 +664,8 @@ class Manager
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
         await UpdateMembershipFilter();
         RefreshLabels();
-        Visible("Creation", library);
-        Visible("Actions", !library); Visible("Manage", !library);
+        Visible("Creation", false);
+        Visible("LibraryStart", library); Visible("Actions", !library); Visible("Manage", !library);
         Btn("Create").IsEnabled = scan.Mods.Count > 0;
         Btn("Launch").IsEnabled = game.ApiMissing.Length == 0;
         Text("Status", library ? "勾选模组后创建独立副本，必需前置会自动加入。" :
@@ -656,6 +720,12 @@ class Manager
     internal Func<string,string,string> MockNexus = null;
     string Fetch(string url, string key, string field)
     {
+        var obj = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(FetchJson(url,key));
+        return obj[field] as string;
+    }
+
+    string FetchJson(string url, string key)
+    {
         string json;
         if (key != null && MockNexus != null) json = MockNexus(url, key);
         else
@@ -679,8 +749,7 @@ class Manager
                 json = reader.ReadToEnd();
             }
         }
-        var obj = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
-        return obj[field] as string;
+        return json;
     }
 
     internal async Task BindNexus(string key)
@@ -991,8 +1060,22 @@ class Manager
             packs.SelectedItem = selected;
             Visible("NoPacks", names.Length == 0);
             Text("DefaultPack", "默认  ·  " + (store.Current() ?? "未设置"));
+        Text("StartTarget", store.Current() == null ? "原版游戏（未设置默认整合包）" : "默认整合包  ·  " + store.Current());
         }
         finally { updating = false; }
+    }
+
+    void ShowPackMenu(ContextMenu menu)
+    {
+        menu.Style = (Style)Window.FindResource("PackPopup");
+        var style = (Style)Window.FindResource("PackMenuEntry");
+        foreach (MenuItem option in menu.Items)
+        {
+            option.ClearValue(Control.PaddingProperty);
+            option.Style = style;
+            foreach (MenuItem child in option.Items) child.Style = style;
+        }
+        menu.IsOpen = true;
     }
 
     void RowAction(object sender, RoutedEventArgs args)
@@ -1059,7 +1142,7 @@ class Manager
             menu.Items.Add(item);
         }
         button.ContextMenu = menu;
-        menu.IsOpen = true;
+        ShowPackMenu(menu);
     }
 
     string managedName;

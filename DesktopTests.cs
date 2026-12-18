@@ -106,6 +106,7 @@ class DesktopTests
             await Task.Delay(60);
             Assert(row.Chosen, "checkbox " + id);
         }
+        await Press("NewPack");
         ui.Get<TextBox>("PackName").Text = name;
         await Press("Create");
         Assert(ui.Get<TextBlock>("Heading").Text == name && list.Items.Count == 2, "create " + name);
@@ -222,6 +223,42 @@ class DesktopTests
             bool blocked = false;
             try { ui.Release("Nexus:1063"); } catch (InvalidOperationException) { blocked = true; }
             Assert(blocked, "Nexus logout");
+        }
+        if (!live)
+        {
+            string sandbox=Directory.CreateDirectory(Path.Combine(root,"upgrade-test")).FullName;
+            string old=Directory.CreateDirectory(Path.Combine(sandbox,"Old")).FullName;
+            string fresh=Directory.CreateDirectory(Path.Combine(sandbox,"New")).FullName;
+            string manifest="{\"Name\":\"Demo\",\"UniqueID\":\"Sample.Update\",\"Author\":\"Test\",\"Version\":\"1.0.0\",\"Description\":\"test\",\"EntryDll\":\"Demo.dll\"}";
+            File.WriteAllText(Path.Combine(old,"manifest.json"),manifest);
+            File.WriteAllText(Path.Combine(old,"config.json"),"custom");
+            File.WriteAllText(Path.Combine(fresh,"manifest.json"),manifest.Replace("1.0.0","2.0.0"));
+            string zip=Path.Combine(sandbox,"update.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(fresh,zip,System.IO.Compression.CompressionLevel.Fastest,true);
+            var beforeUpgrade=ModScanner.Scan(old).Mods.Single();
+            bool rejected = false;
+            try { Manager.InstallZip(beforeUpgrade,zip,v=>true); }
+            catch (InvalidDataException ex) { rejected=ex.Message.Contains("Demo.dll"); }
+            Assert(rejected && ModScanner.Scan(old).Mods.Single().Version=="1.0.0" &&
+                File.ReadAllText(Path.Combine(old,"config.json"))=="custom","missing DLL preserves original");
+            File.WriteAllText(Path.Combine(fresh,"Demo.dll"),"mock");
+            zip=Path.Combine(sandbox,"complete.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(fresh,zip,System.IO.Compression.CompressionLevel.Fastest,true);
+            Assert(Manager.InstallZip(beforeUpgrade,zip,v=>false)==null && Directory.Exists(old),"cancel upgrade");
+            bool rolledBack=false;
+            try { Manager.InstallZip(beforeUpgrade,zip,v=>true,(a,b)=>{ throw new IOException("locked"); }); }
+            catch (IOException) { rolledBack=File.Exists(Path.Combine(old,"config.json")); }
+            Assert(rolledBack,"restore after failed replacement");
+            string saved=Manager.InstallZip(beforeUpgrade,zip,v=>true);
+            Assert(ModScanner.Scan(old).Mods.Single().Version=="2.0.0" && File.ReadAllText(Path.Combine(old,"config.json"))=="custom" && ModScanner.Scan(saved).Mods.Single().Version=="1.0.0","upgrade backup config");
+        }
+        if (!live)
+        {
+            File.Copy(Path.Combine(game,"StardewModdingAPI.exe"), Path.Combine(game,"Stardew Valley.exe"),true);
+            await Press("StartGame");
+            await Press("Accept");
+            Assert(File.Exists(Path.Combine(game,"vanilla.txt")), "vanilla launch without arguments");
+
         }
         Snapshot("library");
         await Press("Report");
@@ -379,7 +416,7 @@ class DesktopTests
             Assert(!sidebar.Items.Contains(other) && (string)sidebar.SelectedItem == name, "delete targets unselected row");
         }
         await Press("Launch");
-        Assert(ui.LastPid == 0, "launch needs confirmation");
+        Assert(ui.Get<System.Windows.Controls.Grid>("Shade").IsVisible, "launch needs confirmation");
         await Press("Cancel");
         await Press("Launch");
         Click("Accept");
