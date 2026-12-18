@@ -27,7 +27,8 @@ class ModRow
     internal LocalMod Mod;
     internal string[] Label = new[] { "", "" };
     public string Title { get { return (Label[0] == "" ? Mod.Name : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
-    public string Version { get { return Mod.Version; } }
+    public string Result { get; set; }
+    public string Version { get { return Mod.Version + "  " + (Result ?? (Mod.Sources.Length == 0 ? "无更新来源" : "未检查")); } }
     public string Author { get { return Mod.Author; } }
     public Visibility Choice { get; set; }
     public bool Chosen { get; set; }
@@ -408,7 +409,9 @@ class Manager
             Run(async () => {
                 string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "StardewValley", "ErrorLogs", "SMAPI-latest.txt");
-                var scope = rows.Select(r => r.Mod).ToArray();
+                var selected = mods.SelectedItem as ModRow;
+                if (selected == null) { Text("Status", "请选择一个模组"); return; }
+                var scope = new[] { selected.Mod };
                 string result = await Task.Run(() => UpdatesFor(scope, log));
                 UpdateDialog(result);
             });
@@ -627,6 +630,91 @@ class Manager
         using (var reader = new StreamReader(response.GetResponseStream())) return reader.ReadToEnd();
     }
 
+    internal static string CompareRelease(string local, string remote)
+    {
+        Version current, latest;
+        if (String.IsNullOrWhiteSpace(remote) || !Version.TryParse(local, out current) ||
+            !Version.TryParse(remote.Trim().TrimStart('v','V'), out latest)) return "无法确认";
+        if (latest == current) return "已是最新";
+        return latest > current ? "有可用更新" : "无法确认";
+    }
+
+    static string Release(string source)
+    {
+        string url;
+        bool github = System.Text.RegularExpressions.Regex.IsMatch(source, @"(?i)^GitHub:[\w-]+/[\w.-]+$");
+        if (github) url = "https://api.github.com/repos/" + source.Substring(7) + "/releases/latest";
+        else if (System.Text.RegularExpressions.Regex.IsMatch(source, @"(?i)^Nexus:[0-9]+$"))
+            url = "https://www.nexusmods.com/stardewvalley/mods/" + source.Substring(6);
+        else return null;
+        System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
+        var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+        request.UserAgent = "StardewModManager/0.1";
+        request.Timeout = request.ReadWriteTimeout = 10000;
+        request.AllowAutoRedirect = false;
+        request.AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate;
+        using (var response = (System.Net.HttpWebResponse)request.GetResponse())
+        using (var reader = new StreamReader(response.GetResponseStream()))
+        {
+            if (response.StatusCode != System.Net.HttpStatusCode.OK) return null;
+            string text = reader.ReadToEnd();
+            if (github)
+            {
+                var release = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(text);
+                return release["tag_name"] as string;
+            }
+            var match = System.Text.RegularExpressions.Regex.Match(text,
+                @"(?i)<[^>]+\bid\s*=\s*[""']file-version[""'][^>]*>\s*(?:<[^>]+>\s*)*([vV]?\d+(?:\.\d+){1,3})\s*<");
+            return match.Success ? match.Groups[1].Value : null;
+        }
+    }
+
+    static string CheckRelease(LocalMod mod, string body, out string state)
+    {
+        state = "无法确认";
+        var notes = new List<string>();
+        foreach (string source in mod.Sources.Distinct().OrderByDescending(s => s.StartsWith("GitHub:", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                string remote = Release(source);
+                if (!String.IsNullOrEmpty(remote))
+                {
+                    state = CompareRelease(mod.Version, remote);
+                    notes.Add(source + "   ·   发布版本 " + remote);
+                    if (state != "无法确认") return String.Join("\n", notes);
+                }
+                else notes.Add(source + "   ·   未读取到可比较版本");
+            }
+            catch (System.Net.WebException ex)
+            {
+                using (var response = ex.Response as System.Net.HttpWebResponse)
+                {
+                    string reason = response == null ? "连接失败" :
+                        (int)response.StatusCode == 403 ? "网站拒绝访问（403），请在浏览器中核对版本" :
+                        (int)response.StatusCode == 429 ? "请求过于频繁，请稍后重试" :
+                        "来源不可用（HTTP " + (int)response.StatusCode + "）";
+                    notes.Add(source + "   ·   " + reason);
+                }
+            }
+            catch (Exception) { notes.Add(source + "   ·   无法解析发布版本"); }
+        }
+        string advice;
+        try { advice = OnlineResult(QueryUpdate(body), mod); }
+        catch (System.Net.WebException ex)
+        {
+            notes.Add("SMAPI 查询失败：" + ex.Message);
+            return String.Join("\n", notes);
+        }
+        notes.Add(advice);
+        if (advice.StartsWith("SMAPI 推荐版本"))
+        {
+            string candidate = advice.Split('\n')[0].Substring("SMAPI 推荐版本".Length).Trim();
+            if (CompareRelease(mod.Version, candidate) == "有可用更新") state = "有可用更新";
+        }
+        return String.Join("\n", notes);
+    }
+
     void UpdateDialog(string local)
     {
         var row = mods.SelectedItem as ModRow;
@@ -640,12 +728,13 @@ class Manager
             apiVersion = Program.DisplayVersion(game.ApiVersion), gameVersion = Program.DisplayVersion(game.GameVersion), platform = "Windows" };
         string body = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload);
         string header = mod.Name + "   ·   本地 " + mod.Version;
-        string preview = "点击下方按钮，仅向 smapi.io 发送本次所选模组的信息。"
+        string preview = "先读取所列 GitHub 或 Nexus 发布页，无法确认时向 smapi.io 查询以下信息。"
             + "\n" + mod.Id + "  ·  " + String.Join(", ", mod.Sources)
             + "\nWindows  ·  游戏 " + payload.gameVersion + "  ·  SMAPI " + payload.apiVersion;
         Dialog(header, preview + "\n\n" + local, "联网查询此模组", async () => {
             string result;
-            try { result = OnlineResult(await Task.Run(() => QueryUpdate(body)), mod); }
+            string state = "无法确认";
+            try { result = await Task.Run(() => CheckRelease(mod, body, out state)); }
             catch (System.Net.WebException e)
             {
                 result = e.Status == System.Net.WebExceptionStatus.SecureChannelFailure ||
@@ -654,7 +743,10 @@ class Manager
                     : "联网查询失败，请稍后重试。\n" + e.Message;
             }
             catch (Exception) { result = "响应格式无法识别，暂时无法确认版本。"; }
-            Dialog(header, result + "\n\n" + local, null, null);
+            row.Result = state;
+            mods.Items.Refresh();
+            mods.SelectedItem = row;
+            Dialog(header, state + "\n\n" + result + "\n\n" + local, null, null);
             Text("Status", "查询结束");
         });
     }

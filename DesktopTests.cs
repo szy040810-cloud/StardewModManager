@@ -397,6 +397,10 @@ class DesktopTests
             if (!Manager.OnlineResult("[{\"id\":\"Demo\",\"errors\":[]}]", sample).Contains("未返回")) throw new Exception("empty suggestion");
             if (!Manager.OnlineResult("[{\"id\":\"Demo\",\"suggestedUpdate\":{\"version\":\"1.9.0\"}}]", sample).Contains("1.9.0")) throw new Exception("version");
             if (!Manager.OnlineResult("[{\"id\":\"Else\"}]", sample).Contains("未收到")) throw new Exception("wrong id");
+            if (Manager.CompareRelease("1.2.0", "v1.10.0") != "有可用更新" ||
+                Manager.CompareRelease("1.2.0", "1.2.0") != "已是最新" ||
+                Manager.CompareRelease("1.2.0", "1.3-beta") != "无法确认") throw new Exception("release comparison");
+            Console.WriteLine("PASS release comparison");
             Console.WriteLine("PASS online response classification");
             Console.WriteLine("PASS update ordering and source identity");
         }

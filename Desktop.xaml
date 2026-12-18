@@ -147,10 +147,10 @@
        <ListBox Name="Mods" AutomationProperties.Name="模组列表">
         <ListBox.ItemTemplate><DataTemplate>
          <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
           <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding Choice}" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.Name="{Binding Title}"/>
           <DockPanel Grid.Column="1"><Button DockPanel.Dock="Right" Tag="Pencil" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE70F;" Background="Transparent" Padding="8,4" Margin="4,-3,8,-3" ToolTip="编辑备注名与标签，查看所属整合包" AutomationProperties.Name="编辑备注名与标签"/><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/></DockPanel>
-          <TextBlock Grid.Column="2" Text="{Binding Version}" Foreground="#297058" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Grid.Column="2" Text="{Binding Version}" ToolTip="{Binding Version}" Foreground="#297058" TextTrimming="CharacterEllipsis"/>
           <TextBlock Grid.Column="3" Text="{Binding Author}" Foreground="#607469" TextTrimming="CharacterEllipsis"/>
          </Grid>
         </DataTemplate></ListBox.ItemTemplate>
