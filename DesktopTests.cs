@@ -162,6 +162,27 @@ class DesktopTests
             ui.Get<TextBox>("Query").Clear();
             ui.Get<ComboBox>("Filter").SelectedIndex = 0;
         }
+        if (!live)
+        {
+            var batch = list.Items.Cast<ModRow>().ToArray();
+            batch[0].Mod.Sources = new[] { "Nexus:1" };
+            batch[1].Mod.Sources = new[] { "Nexus:2" };
+            int calls = 0;
+            ui.SimulatedCheck = m => {
+                if (++calls == 1) throw new IOException("offline");
+                return "有可用更新";
+            };
+            ui.Get<TextBox>("Query").Text = batch[0].Mod.Id;
+            await Press("Batch");
+            Assert(!ui.Get<TextBox>("Editor").Text.Contains(batch[1].Mod.Id) && calls == 0, "batch respects filter before consent");
+            await Press("Cancel");
+            ui.Get<TextBox>("Query").Clear();
+            await Press("Batch");
+            await Press("Accept");
+            Assert(calls == 2 && batch[0].Result == "无法确认" && batch[1].Result == "有可用更新" &&
+                batch[2].Result == null, "batch skips missing sources and survives failure");
+            await Press("Cancel");
+        }
         Snapshot("library");
         await Press("Report");
         Assert(ui.Get<TextBox>("Editor").Text.Contains("SMAPI"), "diagnostics");

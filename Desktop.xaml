@@ -131,7 +131,7 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button Name="Manage" Content="管理整合包" Margin="0,0,7,0" Visibility="Collapsed"/><Button Name="Updates" Content="更新提示" Margin="0,0,7,0"/><Button Name="Report" Content="检测详情"/>
+        <Button Name="Manage" Content="管理整合包" Margin="0,0,7,0" Visibility="Collapsed"/><Button Name="Batch" Content="批量检查" Padding="8,8" Margin="0,0,6,0"/><Button Name="Updates" Padding="8,8" Content="更新提示" Margin="0,0,7,0"/><Button Name="Report" Content="检测详情"/>
         <Button Name="Refresh" Margin="7,0,0,0" Content="重新扫描"/>
        </StackPanel>
        <TextBlock Name="Heading" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>

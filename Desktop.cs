@@ -405,6 +405,7 @@ class Manager
         }); };
         Btn("Library").Click += delegate { Run(() => ShowMods(null)); };
         Btn("Refresh").Click += delegate { Run(() => ShowMods(pack)); };
+        Btn("Batch").Click += delegate { BatchDialog(); };
         Btn("Updates").Click += delegate {
             Run(async () => {
                 string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -713,6 +714,58 @@ class Manager
             if (CompareRelease(mod.Version, candidate) == "有可用更新") state = "有可用更新";
         }
         return String.Join("\n", notes);
+    }
+
+    internal Func<LocalMod,string> SimulatedCheck = null;
+    void BatchDialog()
+    {
+        var scope = mods.Items.Cast<ModRow>().ToArray();
+        var targets = scope.Where(r => r.Mod.Sources.Length > 0).ToArray();
+        int skipped = scope.Length - targets.Length;
+        if (targets.Length == 0)
+        {
+            Dialog("批量检查", "当前列表没有可查询的更新来源。", null, null);
+            return;
+        }
+        string api = Program.DisplayVersion(game.ApiVersion);
+        string version = Program.DisplayVersion(game.GameVersion);
+        string preview = "按当前筛选检查 " + targets.Length + " 个模组，跳过 " + skipped + " 个无来源模组。\n" +
+            "先访问 GitHub 或 Nexus。无法确认时会向 smapi.io 发送下列模组的 ID、来源、版本及环境信息。\n" +
+            "Windows · 游戏 " + version + " · SMAPI " + api + "\n\n" +
+            String.Join("\n", targets.Select(r => r.Mod.Name + "  " + r.Mod.Version + "  ·  " + r.Mod.Id + "  " + String.Join(", ", r.Mod.Sources)));
+        Dialog("批量检查更新", preview, "联网检查", async () => {
+            var notes = new List<string>();
+            var editorBox = Get<TextBox>("Editor");
+            Visible("Accept", false);
+            foreach (var row in targets)
+            {
+                var mod = row.Mod;
+                editorBox.Text = "正在检查 " + (notes.Count + 1) + " / " + targets.Length + "   " + mod.Name;
+                string state = "无法确认";
+                string detail = "";
+                try
+                {
+                    if (SimulatedCheck != null) state = SimulatedCheck(mod);
+                    else
+                    {
+                        var payload = new { mods = new[] { new { id = mod.Id, updateKeys = mod.Sources, installedVersion = mod.Version } },
+                            apiVersion = api, gameVersion = version, platform = "Windows" };
+                        string body = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload);
+                        detail = await Task.Run(() => CheckRelease(mod, body, out state));
+                    }
+                }
+                catch (Exception ex) { state = "无法确认"; detail = ex.Message; }
+                row.Result = state;
+                notes.Add(mod.Name + "  " + mod.Version + "  ·  " + state + "\n" + detail);
+            }
+            mods.Items.Refresh();
+            int updates = targets.Count(r => r.Result == "有可用更新");
+            int unknown = targets.Count(r => r.Result == "无法确认");
+            string summary = "可更新 " + updates + "    已是最新 " + (targets.Length - updates - unknown) +
+                "    无法确认 " + unknown + "    无来源 " + skipped;
+            Dialog("批量检查结果", summary + "\n\n" + String.Join("\n\n", notes), null, null);
+            Text("Status", summary);
+        });
     }
 
     void UpdateDialog(string local)
