@@ -22,11 +22,8 @@ class Program
             Console.WriteLine("  请检查安装，缺少 {0}  https://smapi.io/", String.Join(", ", game.ApiMissing));
     }
 
-    [STAThread]
-    static void Main()
+    public static System.Collections.Generic.List<Installation> FindGames(GameLocatorService service, bool refresh)
     {
-        var service = new GameLocatorService(Path.Combine(Environment.GetFolderPath(
-            Environment.SpecialFolder.LocalApplicationData), "StardewModManager", "game.txt"));
         var defaults = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) }
             .Where(p => !String.IsNullOrEmpty(p)).Distinct().ToArray();
@@ -34,7 +31,15 @@ class Program
             .Where(Directory.Exists));
         var common = defaults.Select(p => Path.Combine(p, "GOG Galaxy", "Games", "Stardew Valley"))
             .Concat(new[] { @"C:\GOG Games\Stardew Valley", @"C:\XboxGames\Stardew Valley\Content" });
-        var games = service.Find(steam, common, false);
+        return service.Find(steam, common, refresh);
+    }
+
+    [STAThread]
+    static void Main()
+    {
+        var service = new GameLocatorService(Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData), "StardewModManager", "game.txt"));
+        var games = FindGames(service, false);
         while (true)
         {
             foreach (var line in service.Diagnostics) Console.WriteLine(line);
@@ -47,7 +52,7 @@ class Program
             Console.Write("输入编号选择，B 浏览目录，R 重新检测，Q 退出 > ");
             var input = (Console.ReadLine() ?? "Q").Trim().ToUpperInvariant();
             if (input == "Q") return;
-            if (input == "R") { games = service.Find(steam, common, true); continue; }
+            if (input == "R") { games = FindGames(service, true); continue; }
             try
             {
                 Installation selected;

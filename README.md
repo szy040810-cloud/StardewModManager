@@ -2,7 +2,7 @@
 
 星露谷物语模组管理器。玩家可以在同一份游戏上创建多个整合包，点击包名查看模组，点击「启动」加载该包。
 
-Windows 控制台已支持游戏定位、模组扫描、整合包管理与按包启动。参见[开发日志](DEVELOPMENT.md)。
+Windows 桌面版和控制台版均已支持游戏定位、模组扫描、整合包管理与按包启动。参见[开发日志](DEVELOPMENT.md)。
 
 | 编号 | 需求 |
 | --- | --- |
@@ -13,9 +13,21 @@ Windows 控制台已支持游戏定位、模组扫描、整合包管理与按包
 | F05 | 访问 Nexus Mods 并登录个人账号 |
 | F06 | 自动定位游戏本体和 SMAPI，支持手动指定目录 |
 
-## v0.1 接手入口
+## Windows 桌面版
 
-在 Windows 64 位项目目录运行 `powershell.exe -NoProfile -File .\build.ps1 -Test` 构建并测试，再运行 `.\bin\StardewModManager.exe`。输入编号选择，B 浏览，R 重新检测，Q 退出。选中游戏后输入 P 管理整合包，输入 M 只读扫描该安装的 Mods 目录，输入 Y 则将游戏路径保存至 `%LOCALAPPDATA%\StardewModManager\game.txt`。详见[定位方案](DEVELOPMENT.md#f06)。
+在 Windows 64 位项目目录运行 `powershell.exe -NoProfile -File .\build.ps1 -Test` 构建并执行模拟测试。双击 `bin\StardewModManager.exe`，无需控制台输入。
+
+1. 核对顶部的游戏和 SMAPI 版本。可在下拉框切换安装，或使用「浏览」「重新检测」「保存路径」。保存位置为 `%LOCALAPPDATA%\StardewModManager\game.txt`。
+2. 在「本地模组库」点选一行查看来源、描述和依赖。勾选复选框、填写名称，点击「创建整合包」。管理器自动复制必需前置。
+3. 选择左侧整合包，点选模组后「编辑配置」。多行编辑器保存完整 JSON 对象，只写该包的副本。保存前检查外部修改。关闭编辑器会丢弃未保存内容。
+4. 「设为默认」记住选择。「启动此包」运行当前查看的包，确认后等待游戏退出。直接从 Steam 启动不会套用此选择。
+
+测试入口 `bin\DesktopTests.exe` 默认使用模拟库。仅在相同本机测试条件下显式传入 `--live` 才会启动真实游戏。实机用例依赖 D 盘 Steam 安装、12 个模组、Console Commands 与 Generic Mod Config Menu 的特定配置。它使用 bin 下独立目录并在标题界面请求关闭。测试日志和截图只保留在本机。
+
+## 控制台版
+
+
+在 Windows 64 位项目目录运行 `powershell.exe -NoProfile -File .\build.ps1 -Test` 构建并测试，再运行 `.\bin\StardewModManager.Cli.exe`。输入编号选择，B 浏览，R 重新检测，Q 退出。选中游戏后输入 P 管理整合包，输入 M 只读扫描该安装的 Mods 目录，输入 Y 则将游戏路径保存至 `%LOCALAPPDATA%\StardewModManager\game.txt`。详见[定位方案](DEVELOPMENT.md#f06)。
 
 开发顺序为定位游戏本体 → 定位 SMAPI → 读取版本 → 扫描模组 → 创建和管理整合包 → 按包启动。
 

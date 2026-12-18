@@ -1,0 +1,250 @@
+﻿using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+class DesktopTests
+{
+    static Manager ui;
+    static string root;
+    static int count;
+    static bool live;
+    static int result = 1;
+
+    static void Assert(bool ok, string description)
+    {
+        if (!ok) throw new Exception(description + " / " + ui.Get<TextBlock>("Status").Text +
+            " / " + ui.Get<TextBox>("Editor").Text.Substring(0, Math.Min(100, ui.Get<TextBox>("Editor").Text.Length)));
+        Console.WriteLine("PASS " + description);
+        count++;
+    }
+
+    static async Task WaitReady()
+    {
+        for (int i = 0; i < 600 && ui.Busy; i++) await Task.Delay(50);
+        if (ui.Busy) throw new TimeoutException("Window busy");
+        ui.Window.UpdateLayout();
+    }
+
+    static void Click(string name)
+    {
+        Button b = ui.Get<Button>(name);
+        if (!b.IsEnabled || !b.IsVisible) throw new Exception("Unavailable: " + name);
+        b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    static async Task Press(string name)
+    {
+        Click(name);
+        await WaitReady();
+    }
+
+    static T Child<T>(DependencyObject parent) where T : DependencyObject
+    {
+        if (parent is T) return (T)parent;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var match = Child<T>(VisualTreeHelper.GetChild(parent, i));
+            if (match != null) return match;
+        }
+        return null;
+    }
+
+    static void Snapshot(string name)
+    {
+        ui.Window.UpdateLayout();
+        var surface = (FrameworkElement)ui.Window.Content;
+        var bitmap = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(surface);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using (var file = File.Create(Path.Combine(root, name + ".png"))) encoder.Save(file);
+    }
+
+    static void Mock(string game)
+    {
+        Directory.CreateDirectory(Path.Combine(game, "Content"));
+        Directory.CreateDirectory(Path.Combine(game, "smapi-internal"));
+        foreach (string f in new[] { "Stardew Valley.exe", "Stardew Valley.dll", "StardewModdingAPI.dll" })
+            File.WriteAllText(Path.Combine(game, f), "");
+        File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeSmapi.exe"), Path.Combine(game, "StardewModdingAPI.exe"));
+        foreach (string id in new[] { "Sample.Core", "Sample.Farm", "Sample.Fishing" })
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(game, "Mods", id)).FullName;
+            string deps = id == "Sample.Core" ? "" : ",'Dependencies':[{'UniqueID':'Sample.Core'}]";
+            File.WriteAllText(Path.Combine(dir, "manifest.json"),
+                ("{'Name':'" + id + "','Version':'1.0.0','Description':'模拟模组','Author':'Demo','UniqueID':'" + id + "'" + deps + "}").Replace('\'','"'));
+            File.WriteAllText(Path.Combine(dir, "config.json"), "{\"speed\":0}");
+        }
+    }
+
+    static async Task MakePack(string name, params string[] ids)
+    {
+        var list = ui.Get<ListBox>("Mods");
+        foreach (string id in ids)
+        {
+            var row = list.Items.Cast<ModRow>().Single(r => r.Mod.Id == id);
+            list.ScrollIntoView(row);
+            list.UpdateLayout();
+            var box = Child<CheckBox>(list.ItemContainerGenerator.ContainerFromItem(row));
+            box.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            await Task.Delay(60);
+            Assert(row.Chosen, "checkbox " + id);
+        }
+        ui.Get<TextBox>("PackName").Text = name;
+        await Press("Create");
+        Assert(ui.Get<TextBlock>("Heading").Text == name && list.Items.Count == 2, "create " + name);
+    }
+
+    static string ReadLog(string path)
+    {
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var reader = new StreamReader(file)) return reader.ReadToEnd();
+    }
+
+    static async Task Exercise()
+    {
+        await WaitReady();
+        await Press("Detect");
+        var games = ui.Get<ComboBox>("Games");
+        var list = ui.Get<ListBox>("Mods");
+        Assert(games.Items.Count > 0, "locate game");
+        if (live)
+        {
+            games.SelectedItem = games.Items.Cast<GameRow>().Single(g =>
+                String.Equals(g.Path, @"D:\Steam\steamapps\common\Stardew Valley", StringComparison.OrdinalIgnoreCase));
+            await WaitReady();
+        }
+        var game = ((GameRow)games.SelectedItem).Path;
+        if (!live)
+        {
+            await ui.Manual(game);
+            Assert(list.Items.Count == 3 && games.Items.Count == 1, "manual path validation");
+            bool invalid = false;
+            try { await ui.Manual(root); }
+            catch (InvalidDataException) { invalid = true; }
+            Assert(invalid && list.Items.Count == 3, "reject incomplete manual selection");
+        }
+        await Press("Remember");
+        Assert(File.ReadAllText(Path.Combine(root, "game.txt")) == game, "isolated path cache");
+        await Press("Refresh");
+        Assert(list.Items.Count == (live ? 12 : 3), "library count " + list.Items.Count);
+        Snapshot("library");
+        await Press("Report");
+        Assert(ui.Get<TextBox>("Editor").Text.Contains("SMAPI"), "diagnostics");
+        await Press("Cancel");
+        string name = live ? "桌面验证" : "模拟 休闲";
+        string id = live ? "spacechase0.GenericModConfigMenu" : "Sample.Core";
+        if (live) await MakePack(name, "SMAPI.ConsoleCommands", id);
+        else await MakePack(name, "Sample.Farm");
+        await Press("Switch");
+        Assert(ui.Get<TextBlock>("DefaultPack").Text.Contains(name), "default selection");
+        Snapshot("pack");
+        list.SelectedItem = list.Items.Cast<ModRow>().Single(r => r.Mod.Id == id);
+        await Press("Edit");
+        var editor = ui.Get<TextBox>("Editor");
+        string original = editor.Text;
+        string config = live ? original.Replace("120", "121") : "{\r\n  \"speed\": 1\r\n}";
+        Assert(config != original, "read existing config");
+        editor.Text = "{";
+        await Press("Accept");
+        Assert(editor.IsVisible && ui.Get<TextBlock>("Warning").Text.Length > 0, "reject invalid config");
+        editor.Text = config;
+        await Press("Accept");
+        Assert(!editor.IsVisible, "save config");
+        await Press("Edit");
+        Assert(editor.Text == config, "reopen saved config");
+        Snapshot("editor");
+        await Press("Cancel");
+        if (!live)
+        {
+            await Press("Edit");
+            string file = Path.Combine(((ModRow)list.SelectedItem).Mod.Folder, "config.json");
+            File.WriteAllText(file, "{\"speed\":8}");
+            editor.Text = "{\"speed\":9}";
+            await Press("Accept");
+            Assert(editor.IsVisible && ui.Get<TextBlock>("Warning").Text.Contains("外部") &&
+                File.ReadAllText(file).Contains(":8"), "external edit protected");
+            await Press("Cancel");
+            await Press("Library");
+            await MakePack("模拟 联机", "Sample.Fishing");
+            list.SelectedItem = list.Items.Cast<ModRow>().Single(r => r.Mod.Id == id);
+            await Press("Edit");
+            Assert(editor.Text.Contains(":0"), "second pack isolated");
+            await Press("Cancel");
+            ui.Get<ListBox>("Packs").SelectedItem = name;
+            await WaitReady();
+            Assert(ui.Get<TextBlock>("Heading").Text == name, "return to first pack");
+        }
+        await Press("Launch");
+        Assert(ui.LastPid == 0, "launch needs confirmation");
+        await Press("Cancel");
+        await Press("Launch");
+        Click("Accept");
+        if (live)
+        {
+            Assert(ui.LastPid > 0, "started real SMAPI");
+            Console.WriteLine("PID " + ui.LastPid);
+            using (var p = Process.GetProcessById(ui.LastPid))
+            {
+                var log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "StardewValley", "ErrorLogs", "SMAPI-latest.txt");
+                for (int i = 0; i < 90; ++i)
+                {
+                    await Task.Delay(1000);
+                    if (p.HasExited) throw new Exception("SMAPI exited before title");
+                    if (!File.Exists(log)) continue;
+                    string text; try { text = ReadLog(log); } catch (IOException) { continue; }
+                    if (text.Contains(Path.GetFileName(root)) && text.Contains(@"桌面验证\Mods") && text.Contains("titleScreenGameMode")) break;
+                }
+                await Task.Delay(3500);
+                p.Refresh();
+                string record = ReadLog(log);
+                File.WriteAllText(Path.Combine(root, "launch.txt"), record);
+                if (!record.Contains("titleScreenGameMode") || !record.Contains(@"桌面验证\Mods"))
+                    throw new Exception("Check title manually");
+                if (!p.CloseMainWindow()) throw new Exception("Close request failed");
+                await WaitReady();
+                Assert(record.Contains("Using custom --mods-path") && record.Contains("Loaded 2 mods:") &&
+                    record.Contains("ID: SMAPI.ConsoleCommands,") && record.Contains("ID: spacechase0.GenericModConfigMenu,") &&
+                    record.Contains("Mods loaded and ready!") && !record.Contains(" ERROR "), "actual SMAPI list and title screen");
+            }
+        }
+        else
+        {
+            await WaitReady();
+            Assert(File.ReadAllLines(Path.Combine(game, "received.txt"))[2].EndsWith(name + @"\Mods"), "fake SMAPI path");
+        }
+        Assert(ui.Get<TextBlock>("Status").Text.Contains("退出码 0"), "game exit and UI restored");
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        live = args.Length == 1 && args[0] == "--live";
+        root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, (live ? "live-" : "mock-") + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
+        Directory.CreateDirectory(root);
+        Console.WriteLine(root);
+        string game = Path.Combine(root, "模拟游戏");
+        if (!live) Mock(game);
+        var app = new Application();
+        ui = new Manager(root, live ? null : game);
+        ui.Window.ShowInTaskbar = false;
+        ui.Window.ShowActivated = false;
+        ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
+        ui.Window.Left = -15000;
+        ui.Window.Top = -15000;
+        ui.Window.ContentRendered += async delegate {
+            try { await Exercise(); Console.WriteLine("Desktop checks: " + count); result = 0; }
+            catch (Exception ex) { Console.Error.WriteLine(ex); }
+            finally { app.Shutdown(); }
+        };
+        app.Run(ui.Window);
+        return result;
+    }
+}
