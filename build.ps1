@@ -7,7 +7,7 @@ try {
     & $compiler /nologo /warnaserror /out:bin\StardewModManager.exe /r:System.Windows.Forms.dll GameLocatorService.cs Program.cs
     if ($LASTEXITCODE) { throw 'Build failed' }
     if ($Test) {
-        & $compiler /nologo /warnaserror /out:bin\Tests.exe GameLocatorService.cs Tests.cs
+        & $compiler /nologo /warnaserror /out:bin\Tests.exe /main:Tests /r:System.Windows.Forms.dll GameLocatorService.cs Program.cs Tests.cs
         if ($LASTEXITCODE) { throw 'Test build failed' }
         & .\bin\Tests.exe
         if ($LASTEXITCODE) { throw 'Tests failed' }

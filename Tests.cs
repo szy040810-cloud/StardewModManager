@@ -78,6 +78,10 @@ class Tests
             Assert(service.Find(empty, new[] { a }, true).Single().GameVersion != "未知",
                 "common location and game version");
             Assert(File.ReadAllText(cache) == b, "scan leaves confirmed path unchanged");
+            Assert(Program.DisplayVersion("1.6.15, , 24356, ") == "1.6.15", "game display");
+            Assert(Program.DisplayVersion("4.5.2+abc") == "4.5.2", "SMAPI display");
+            Assert(Program.DisplayVersion("4.6.0-beta.1+abc") == "4.6.0-beta.1" &&
+                Program.DisplayVersion("未知") == "未知", "prerelease and unknown");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }

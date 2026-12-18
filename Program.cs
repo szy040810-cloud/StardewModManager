@@ -5,12 +5,19 @@ using System.Windows.Forms;
 
 class Program
 {
+    public static string DisplayVersion(string value)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(value,
+            @"^\d+\.\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?(?=,|\+|$)");
+        return match.Success ? match.Value : value;
+    }
+
     static void Show(Installation game)
     {
         Console.WriteLine(game.Root);
         Console.WriteLine("  游戏 {0} · 版本 {1}", game.GameMissing.Length == 0 ?
-            "完整" : "缺少 " + String.Join(", ", game.GameMissing), game.GameVersion);
-        Console.WriteLine("  SMAPI {0} · 版本 {1}", game.ApiState, game.ApiVersion);
+            "完整" : "缺少 " + String.Join(", ", game.GameMissing), DisplayVersion(game.GameVersion));
+        Console.WriteLine("  SMAPI {0} · 版本 {1}", game.ApiState, DisplayVersion(game.ApiVersion));
         if (game.ApiMissing.Length > 0)
             Console.WriteLine("  请检查安装，缺少 {0}  https://smapi.io/", String.Join(", ", game.ApiMissing));
     }
