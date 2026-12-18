@@ -260,6 +260,32 @@ class DesktopTests
             Assert(File.Exists(Path.Combine(game,"vanilla.txt")), "vanilla launch without arguments");
 
         }
+        if (!live)
+        {
+            var sample = new ModScanner();
+            var first = ((ModRow)list.Items[0]).Mod;
+            sample.Mods.Add(first);
+            sample.Mods.Add(new LocalMod { Id = first.Id });
+            sample.Duplicates.Add(first.Id);
+            sample.MissingMods.Add(first);
+            sample.Missing.Add("missing");
+            sample.Errors.Add("invalid manifest");
+            sample.Skipped.Add(".hidden");
+            ui.SetSummary(sample);
+            Action<int> clickStat = i => ui.Get<TextBlock>("Summary").Inlines.OfType<System.Windows.Documents.Hyperlink>().ElementAt(i)
+                .RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+            clickStat(1);
+            Assert(list.Items.Count == 1 && ((ModRow)list.Items[0]).Mod == first, "summary duplicate");
+            clickStat(2);
+            Assert(list.Items.Count == 1, "summary dependencies");
+            clickStat(3);
+            Assert(ui.Get<TextBox>("ScanIssues").Text.Contains("invalid manifest"), "summary errors");
+            clickStat(4);
+            Assert(ui.Get<TextBox>("ScanIssues").Text.Contains(".hidden"), "summary skipped");
+            clickStat(0);
+            Assert(list.Items.Count == 3, "summary reset");
+            await Press("Refresh");
+        }
         Snapshot("library");
         await Press("Report");
         Assert(ui.Get<TextBox>("Editor").Text.Contains("SMAPI"), "diagnostics");
@@ -380,11 +406,11 @@ class DesktopTests
             Assert(!ui.Get<ListBox>("Packs").Items.Contains("改名") &&
                 ui.Get<TextBlock>("DefaultPack").Text.Contains("未设置"), "archive clears default");
             await Press("Trash");
-            var deleted = ui.Get<ComboBox>("Deleted");
-            Assert(deleted.Items.Count == 4, "backup and removed pack available");
-            deleted.SelectedItem = deleted.Items.Cast<ComboBoxItem>().Single(i => i.Content.ToString().StartsWith("改名"));
-            target.Text = name;
-            await Press("Restore");
+            var deleted = ui.Get<StackPanel>("BinRows").Children;
+            Assert(deleted.Count == 4, "backup and removed pack available");
+            var conflict = deleted.Cast<DockPanel>().First(i => ((string)i.Tag).Substring(40) == name);
+            ((Button)conflict.Children[0]).RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+            await WaitReady();
             Assert(ui.Get<TextBlock>("ManageError").Text.Contains("占用"), "restore collision blocked");
             target.Text = "已恢复";
             await Press("Restore");

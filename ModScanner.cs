@@ -21,6 +21,7 @@ class LocalMod
 
 class ModScanner
 {
+    public readonly HashSet<LocalMod> MissingMods = new HashSet<LocalMod>();
     public readonly List<LocalMod> Mods = new List<LocalMod>();
     public readonly List<string> Errors = new List<string>();
     public readonly List<string> Duplicates = new List<string>();
@@ -149,7 +150,7 @@ class ModScanner
             report.Duplicates.Add(group.Key + " — " + String.Join(" | ", group.Select(m => m.Folder)));
         foreach (var mod in report.Mods)
             foreach (var dep in mod.Dependencies.Where(d => d.Required && !byId.Contains(d.Id)))
-                report.Missing.Add(mod.Id + " → " + dep.Id);
+                { report.MissingMods.Add(mod); report.Missing.Add(mod.Id + " → " + dep.Id); }
         return report;
     }
 

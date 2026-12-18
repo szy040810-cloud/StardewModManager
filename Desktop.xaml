@@ -199,6 +199,7 @@
        <TextBox Name="Query" ToolTip="搜索原名、备注名、标签、作者或 ID"/>
       </DockPanel></StackPanel>
       <Grid Grid.Row="2">
+       <TextBox Name="ScanIssues" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="10" AutomationProperties.Name="扫描记录"/>
        <ListBox Name="Mods" AutomationProperties.Name="模组列表">
         <ListBox.ItemTemplate><DataTemplate>
          <Grid>
@@ -236,14 +237,36 @@
    </Grid>
    <TextBlock Name="Status" Grid.Row="3" Margin="26,0" FontSize="13" VerticalAlignment="Center" Foreground="#426356" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
   </Grid>
+  <Grid Name="LoginLayer" Background="#880F3029" Visibility="Collapsed">
+   <Border Width="420" VerticalAlignment="Center" Background="White" Padding="24" CornerRadius="12">
+    <StackPanel>
+     <TextBlock Text="登录 Nexus Mods" FontSize="20" FontWeight="Bold"/>
+     <TextBlock Text="复制个人 API Key，密钥仅在本次运行期间有效。" Margin="0,8,0,14" TextWrapping="Wrap"/>
+     <Button Name="GetKey" Content="打开 N 网授权页面" HorizontalAlignment="Left"/>
+     <PasswordBox Name="ApiInput" MaxLength="1024" Padding="9" Margin="0,14,0,0" BorderBrush="#B4CFC0" AutomationProperties.Name="个人 API Key"/>
+     <TextBlock Name="LoginHint" Foreground="#A33F29" TextWrapping="Wrap" Margin="0,6"/>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button Name="LoginBack" Content="取消" Margin="0,0,8,0"/>
+      <Button Name="LoginBind" Content="验证并登录" Style="{StaticResource Primary}"/>
+     </StackPanel>
+    </StackPanel>
+   </Border>
+  </Grid>
   <Grid Name="ManageLayer" Background="#880F3029" Visibility="Collapsed">
-   <Border CornerRadius="10" Margin="56,36" Background="White" Padding="22">
+   <Border Name="PackPanel" CornerRadius="10" Margin="56,36" Background="White" Padding="22">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
       <TextBlock Name="ManageTitle" FontSize="20" FontWeight="Bold"/>
       <TextBlock Name="ManageHelp" Margin="0,8" TextWrapping="Wrap"/>
-      <ComboBox Name="Deleted" Padding="8" Margin="0,0,0,10" DisplayMemberPath="Content"/>
-      <DockPanel Margin="0,0,0,10"><TextBlock Text="目标名称" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBox Name="Target" MaxLength="48"/></DockPanel>
+      <StackPanel Name="BinView">
+       <Grid Background="#ECF5EF" Height="32">
+        <TextBlock Margin="10,0" VerticalAlignment="Center" Text="整合包名称"/>
+        <TextBlock HorizontalAlignment="Right" Width="330" VerticalAlignment="Center" Text="操作时间"/>
+        <TextBlock HorizontalAlignment="Right" Width="150" VerticalAlignment="Center" Text="操作"/>
+       </Grid>
+       <ScrollViewer MaxHeight="230" VerticalScrollBarVisibility="Auto"><StackPanel Name="BinRows"/></ScrollViewer>
+      </StackPanel>
+      <DockPanel Name="NameLine" Margin="0,6,0,10"><TextBlock Name="NameCaption" Text="重命名整合包" VerticalAlignment="Center" Margin="0,0,12,0"/><TextBox Name="Target" MaxLength="48"/></DockPanel>
      </StackPanel>
      <StackPanel DockPanel.Dock="Bottom">
       <TextBlock Name="ManageError" TextWrapping="Wrap" Foreground="#A33F29" Margin="0,6"/>

@@ -324,6 +324,49 @@ partial class Manager
         toggle.ToolTip = "只显示没有加入任何整合包的模组";
     }
 
+    int scanKind;
+    ModScanner lastScan;
+    readonly HashSet<string> duplicateIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    internal void SetSummary(ModScanner report)
+    {
+        lastScan = report;
+        scanKind = 0;
+        duplicateIds.Clear();
+        foreach (var group in report.Mods.GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase))
+            if (group.Count() > 1) duplicateIds.Add(group.Key);
+        DrawSummary();
+    }
+
+    void DrawSummary()
+    {
+        var bar = Get<TextBlock>("Summary").Inlines;
+        bar.Clear();
+        var labels = new[] { lastScan.Mods.Count + " 个模组", "重复 ID  " + lastScan.Duplicates.Count,
+            "缺少前置  " + lastScan.Missing.Count, "读取异常  " + lastScan.Errors.Count, "跳过  " + lastScan.Skipped.Count };
+        for (int i = 0; i < labels.Length; i++)
+        {
+            int index = i;
+            if (index > 0) bar.Add("    ·    ");
+            var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(labels[i]));
+            link.Foreground = index == scanKind ? System.Windows.Media.Brushes.DarkGreen : System.Windows.Media.Brushes.Teal;
+            link.FontWeight = index == scanKind ? FontWeights.Bold : FontWeights.Normal;
+            link.Click += delegate {
+                scanKind = index == scanKind ? 0 : index;
+                if (index == 0)
+                {
+                    Get<TextBox>("Query").Clear();
+                    Get<ComboBox>("Filter").SelectedIndex = 0;
+                    Get<CheckBox>("OnlyUpdates").IsChecked = false;
+                    Get<CheckBox>("Unassigned").IsChecked = false;
+                }
+                DrawSummary();
+                FilterRows();
+            };
+            bar.Add(link);
+        }
+    }
+
     void FilterRows()
     {
         var filter = Get<ComboBox>("Filter");
@@ -331,14 +374,26 @@ partial class Manager
         string group = filter.SelectedItem as string;
         var selected = mods.SelectedItem as ModRow;
         bool only = Get<CheckBox>("OnlyUpdates").IsChecked == true;
-        var shown = rows.Where(r => (!only || r.Result == "有可用更新") && (pack != null || Get<CheckBox>("Unassigned").IsChecked != true || !assigned.Contains(r.Mod.Id)) && (filter.SelectedIndex <= 0 ||
+        bool diagnostic = scanKind >= 3;
+        Visible("ScanIssues", diagnostic);
+        Visible("Mods", !diagnostic);
+        if (diagnostic)
+        {
+            var box = Get<TextBox>("ScanIssues");
+            box.Text = String.Join("\n\n", (scanKind == 3 ? lastScan.Errors : lastScan.Skipped)
+                .Where(s => s.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0));
+            box.ScrollToHome();
+        }
+        var shown = rows.Where(r => !diagnostic &&
+            (scanKind != 1 || duplicateIds.Contains(r.Mod.Id)) &&
+            (scanKind != 2 || lastScan.MissingMods.Contains(r.Mod)) && (!only || r.Result == "有可用更新") && (pack != null || Get<CheckBox>("Unassigned").IsChecked != true || !assigned.Contains(r.Mod.Id)) && (filter.SelectedIndex <= 0 ||
             (filter.SelectedIndex == 1 ? r.Label[1] == "" : r.Label.Skip(1).Any(v => "· " + v == group))) &&
             (r.Title + " " + r.Mod.Name + " " + r.Mod.Author + " " + r.Mod.Id).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         mods.ItemsSource = shown;
         Btn("Edit").IsEnabled = shown.Count > 0;
         if (shown.Count > 0) mods.SelectedItem = shown.Contains(selected) ? selected : shown[0];
         else Text("Details", "");
-        Text("Empty", shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
+        Text("Empty", diagnostic ? (Get<TextBox>("ScanIssues").Text.Length == 0 ? "没有匹配的记录" : "") : shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
     }
 
     internal Manager(string data, string mockGame)
@@ -434,11 +489,27 @@ partial class Manager
         Btn("Report").Click += delegate {
             Dialog("检测详情", report + "\n\n游戏定位\n" + String.Join("\n", locator.Diagnostics), null, null);
         };
+        Window.PreviewMouseDown += (sender, e) => {
+            var creation = Get<StackPanel>("Creation");
+            if (Busy || !creation.IsVisible || creation.IsMouseOver || Btn("NewPack").IsMouseOver) return;
+            if (mods.IsMouseOver)
+            {
+                var hit = e.OriginalSource as System.Windows.DependencyObject;
+                while (hit is System.Windows.Media.Visual && hit != mods)
+                {
+                    if (hit is CheckBox || hit is System.Windows.Controls.Primitives.ScrollBar) return;
+                    hit = System.Windows.Media.VisualTreeHelper.GetParent(hit);
+                }
+            }
+            Visible("Creation", false);
+            Get<TextBox>("PackName").Clear();
+        };
         Btn("NewPack").Click += delegate { Run(async () => {
             if (game == null) throw new InvalidOperationException("请先定位游戏");
             if (pack != null) await ShowMods(null);
             bool open = !Get<StackPanel>("Creation").IsVisible;
             Visible("Creation", open);
+            if (!open) Get<TextBox>("PackName").Clear();
             if (open) await Get<TextBox>("PackName").Dispatcher.InvokeAsync(new Action(() => Get<TextBox>("PackName").Focus()));
         }); };
         Btn("PackOptions").Click += delegate {
@@ -504,10 +575,7 @@ partial class Manager
         Btn("Manage").Click += delegate { Run(() => Manage(false)); };
         Btn("Trash").Click += delegate { Run(() => Manage(true)); };
         Btn("Back").Click += delegate { CloseManager(); };
-        Get<ComboBox>("Deleted").SelectionChanged += delegate {
-            var item = Get<ComboBox>("Deleted").SelectedItem as ComboBoxItem;
-            if (item != null) Get<TextBox>("Target").Text = ((string)item.Tag).Substring(40);
-        };
+        WireLogin();
         foreach (var op in new[] { "Apply", "Rename", "Duplicate", "Archive", "Restore" })
             Btn(op).Click += delegate { Run(() => Change(op)); };
         Window.Closing += (s,e) => {
@@ -612,6 +680,9 @@ partial class Manager
         Text("DefaultPack", "");
         Text("Heading", "本地模组库");
         Text("Summary", "");
+        scanKind = 0;
+        Visible("ScanIssues", false);
+        Visible("Mods", true);
         Text("Details", "");
         Visible("LibraryStart", false); Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
@@ -640,6 +711,9 @@ partial class Manager
         rows.Clear();  mods.ItemsSource = null;
         Text("Heading", name ?? "本地模组库");
         Text("Summary", "");
+        scanKind = 0;
+        Visible("ScanIssues", false);
+        Visible("Mods", true);
         Text("Empty", "未读取到模组");
         Text("Details", "");
         report = "";
@@ -656,8 +730,7 @@ partial class Manager
         report = (game.ApiMissing.Length == 0 ? "SMAPI 组件完整" : "SMAPI 缺少 " + String.Join(", ", game.ApiMissing)) +
             "\n" + (library ? Path.Combine(game.Root, "Mods") : store.ModsPath(name)) + "\n\n" +
             (issues.Length == 0 ? "未发现清单问题。" : String.Join("\n", issues));
-        Text("Summary", String.Format("{0} 个模组     ·     重复 ID  {1}     ·     缺少前置  {2}     ·     读取异常  {3}     ·     跳过  {4}",
-            scan.Mods.Count, scan.Duplicates.Count, scan.Missing.Count, scan.Errors.Count, scan.Skipped.Count));
+        SetSummary(scan);
         labels = ReadLabels(labelFile);
         rows = scan.Mods.Select(m => new ModRow { Mod = m,
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
@@ -773,31 +846,39 @@ partial class Manager
             Text("Status", "已退出 Nexus Mods");
             return;
         }
-        var panel = new StackPanel { Margin = new System.Windows.Thickness(20) };
-        var popup = new System.Windows.Window { Owner = Window, Title = "登录 Nexus Mods",
-            Width = 420, SizeToContent = System.Windows.SizeToContent.Height, Content = panel,
-            WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner };
-        var link = new Button { Content = "打开 N 网授权页面" };
-        var input = new PasswordBox { MaxLength = 1024, Padding = new System.Windows.Thickness(7) };
-        var bind = new Button { Content = "验证并登录" };
-        var hint = new TextBlock { Text = "请粘贴个人 API Key，仅本次运行有效。", TextWrapping = System.Windows.TextWrapping.Wrap, Margin = new System.Windows.Thickness(0,12,0,12) };
-        panel.Children.Add(link);
-        panel.Children.Add(hint);
-        panel.Children.Add(input);
-        panel.Children.Add(bind);
+        Text("LoginHint", "");
+        Get<Grid>("Shell").IsEnabled = false;
+        Visible("LoginLayer", true);
+        Get<PasswordBox>("ApiInput").Focus();
+    }
+
+    void CloseLogin()
+    {
+        Get<PasswordBox>("ApiInput").Clear();
+        Visible("LoginLayer", false);
+        Get<Grid>("Shell").IsEnabled = true;
+    }
+
+    void WireLogin()
+    {
+        var link = Btn("GetKey");
+        var input = Get<PasswordBox>("ApiInput");
+        var bind = Btn("LoginBind");
+        var hint = Get<TextBlock>("LoginHint");
+        Btn("LoginBack").Click += delegate { CloseLogin(); };
         link.Click += delegate {
             try { System.Diagnostics.Process.Start("https://www.nexusmods.com/users/myaccount?tab=api+access"); }
             catch { hint.Text = "请在 Nexus Mods 账号设置中打开 API Access。"; }
         };
-        popup.Closing += (s,e) => { if (!bind.IsEnabled) e.Cancel = true; };
         bind.Click += async delegate {
             bind.IsEnabled = false;
+            Btn("LoginBack").IsEnabled = false;
             hint.Text = "正在验证…";
             try
             {
                 await BindNexus(input.Password.Trim());
                 bind.IsEnabled = true;
-                popup.Close();
+                CloseLogin();
             }
             catch (System.Net.WebException ex)
             {
@@ -807,9 +888,8 @@ partial class Manager
                         "验证失败，HTTP " + (int)res.StatusCode + "。请检查密钥和访问权限。";
             }
             catch { hint.Text = "请检查个人 API Key 或稍后重试。"; }
-            finally { input.Clear(); bind.IsEnabled = true; }
+            finally { Btn("LoginBack").IsEnabled = true; input.Clear(); bind.IsEnabled = true; }
         };
-        popup.ShowDialog();
     }
 
     internal string Release(string source)
@@ -1126,6 +1206,12 @@ partial class Manager
                     {
                         bool rename = label == "重命名";
                         Visible("Apply", false);
+                        if (label == "重命名")
+                        {
+                            var panel = Get<Border>("PackPanel");
+                            panel.MaxWidth = 490;
+                            panel.MaxHeight = 235;
+                        }
                         Visible("Archive", false);
                         Visible("Rename", rename);
                         Visible("Duplicate", !rename);
@@ -1146,29 +1232,66 @@ partial class Manager
     }
 
     string managedName;
+    string restoreToken;
     async Task Manage(bool trash, string requested = null)
     {
+        Get<Border>("PackPanel").ClearValue(FrameworkElement.WidthProperty);
+        Get<Border>("PackPanel").ClearValue(FrameworkElement.VerticalAlignmentProperty);
         managedName = requested ?? this.pack;
         string pack = managedName;
         var choices = Get<ListBox>("Choices");
         choices.Items.Clear();
         var target = Get<TextBox>("Target");
         target.Text = trash ? "" : pack;
-        var deleted = Get<ComboBox>("Deleted");
-        deleted.Items.Clear();
+        restoreToken = null;
+        Visible("NameLine", !trash);
+        Text("NameCaption", trash ? "恢复为" : "重命名整合包");
+        Btn("Back").Content = trash ? "关闭" : "取消";
         Text("ManageError", "");
+        Get<Border>("PackPanel").ClearValue(FrameworkElement.MaxWidthProperty);
+        Get<Border>("PackPanel").ClearValue(FrameworkElement.MaxHeightProperty);
         Text("ManageTitle", trash ? "回收站与编辑前备份" : "管理「" + pack + "」");
-        Text("ManageHelp", trash ? "选择一个版本恢复。若有同名包，请修改目标名称。" :
+        Text("ManageHelp", trash ? "按操作时间排列，包含已删除的整合包和编辑前备份。" :
             "勾选要保留或加入的模组。保存选择会备份旧包。复制和重命名请填写新名称。");
         foreach (string button in new[] { "Archive", "Rename", "Duplicate", "Apply", "Choices" }) Visible(button, !trash);
-        Visible("Deleted", trash);
-        Visible("Restore", trash);
+        Visible("BinView", trash);
+        Visible("Restore", false);
         if (trash)
         {
+            Get<Border>("PackPanel").Width = 640;
+            Get<Border>("PackPanel").VerticalAlignment = VerticalAlignment.Center;
+            var rowsPanel = Get<StackPanel>("BinRows");
+            rowsPanel.Children.Clear();
             foreach (string token in store.Trash())
-                deleted.Items.Add(new ComboBoxItem { Content = token.Substring(40) + "   ·   " + token.Substring(7, 8), Tag = token });
-            if (deleted.Items.Count == 0) throw new InvalidOperationException("回收站为空。");
-            deleted.SelectedIndex = 0;
+            {
+                string key = token;
+                var stamp = PackStore.TrashTime(key);
+                string when = stamp == DateTime.MinValue ? "时间未知" : stamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+                string title = key.Substring(40);
+                var line = new DockPanel { Margin = new Thickness(10,5,0,5), Tag = key };
+                var recover = new Button { Content = "恢复", Width = 62, Style = (Style)Window.FindResource("Primary"), Padding = new Thickness(4,6,4,6) };
+                var purge = new Button { Content = "彻底删除", Width = 84, Margin = new Thickness(0,0,8,0), Padding = new Thickness(4,6,4,6),
+                    Background = System.Windows.Media.Brushes.Firebrick, Foreground = System.Windows.Media.Brushes.White };
+                recover.Click += delegate {
+                    restoreToken = key;
+                    target.Text = title;
+                    Visible("NameLine", true);
+                    Visible("Restore", true);
+                    Run(() => Change("Restore"));
+                };
+                purge.Click += delegate {
+                    if (MessageBox.Show(Window, "永久删除「" + title + "」及此版本的配置？\n" + when + "\n删除后无法恢复。", "彻底删除", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+                        Run(async () => { await Task.Run(() => store.Purge(key)); await Manage(true); });
+                };
+                foreach (FrameworkElement cell in new FrameworkElement[] { recover, purge, new TextBlock { Text = when, Width = 176, VerticalAlignment = VerticalAlignment.Center } })
+                {
+                    DockPanel.SetDock(cell,Dock.Right);
+                    line.Children.Add(cell);
+                }
+                line.Children.Add(new TextBlock { Text = title, ToolTip = title, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                rowsPanel.Children.Add(line);
+            }
+            if (rowsPanel.Children.Count == 0) rowsPanel.Children.Add(new TextBlock { Text = "回收站为空", Margin = new Thickness(12) });
         }
         else
         {
@@ -1191,8 +1314,7 @@ partial class Manager
         string target = Get<TextBox>("Target").Text.Trim();
         string[] selected = Get<ListBox>("Choices").Items.Cast<CheckBox>().Where(c => c.IsChecked == true)
             .Select(c => (string)c.Tag).ToArray();
-        string token = Get<ComboBox>("Deleted").SelectedItem == null ? null :
-            (string)((ComboBoxItem)Get<ComboBox>("Deleted").SelectedItem).Tag;
+        string token = restoreToken;
         if (operation == "Apply" && target != name) throw new InvalidOperationException("修改名称请使用重命名或复制。");
         await Task.Run(() => {
             if (operation == "Rename") store.Rename(name, target);

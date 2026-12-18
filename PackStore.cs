@@ -234,11 +234,26 @@ class PackStore
     {
         Inspect(name);
         string source = Path.GetDirectoryName(ModsPath(name));
-        string dest = Path.Combine(root, ".trash-" + Guid.NewGuid().ToString("N") + "-" + name);
+        string dest = Path.Combine(root, ".trash-" + TrashId() + "-" + name);
         bool current = Ids.Equals(Current(), name);
         Directory.Move(source, dest);
         try { if (current) File.Delete(active); }
         catch { Directory.Move(dest, source); throw; }
+    }
+
+    static string TrashId()
+    {
+        return DateTime.UtcNow.Ticks.ToString("x16") + Guid.NewGuid().ToString("N").Substring(16);
+    }
+
+    public static DateTime TrashTime(string token)
+    {
+        long ticks;
+        if (token.Length >= 40 && long.TryParse(token.Substring(7,16), System.Globalization.NumberStyles.HexNumber,
+            System.Globalization.CultureInfo.InvariantCulture, out ticks) &&
+            ticks >= new DateTime(2026,1,1).Ticks && ticks < new DateTime(2100,1,1).Ticks)
+            return new DateTime(ticks,DateTimeKind.Utc);
+        return DateTime.MinValue;
     }
 
     public string[] Trash()
@@ -247,7 +262,22 @@ class PackStore
         RejectLink(root);
         return Directory.GetDirectories(root, ".trash-*").Select(Path.GetFileName)
             .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^\.trash-[a-f0-9]{32}-.+$"))
-            .OrderBy(n => n.Substring(40)).ToArray();
+            .OrderByDescending(TrashTime).ThenBy(n => n.Substring(40)).ToArray();
+    }
+
+    public void Purge(string token)
+    {
+        if (!Trash().Contains(token)) throw new InvalidDataException("回收站记录已变化");
+        var folder = new DirectoryInfo(Path.Combine(root, token));
+        var queue = new Stack<DirectoryInfo>();
+        queue.Push(folder);
+        while (queue.Count > 0)
+        {
+            var node = queue.Pop();
+            if ((node.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("不能删除链接目录");
+            foreach (var child in node.GetDirectories()) queue.Push(child);
+        }
+        Directory.Delete(folder.FullName, true);
     }
 
     public void Restore(string token, string name)
@@ -305,7 +335,7 @@ class PackStore
             foreach (var done in completed)
             {
                 var dest = Path.GetDirectoryName(ModsPath(done.Key));
-                Directory.Move(dest, Path.Combine(root, ".trash-" + Guid.NewGuid().ToString("N") + "-" + done.Key));
+                Directory.Move(dest, Path.Combine(root, ".trash-" + TrashId() + "-" + done.Key));
                 Directory.Move(done.Value, dest);
             }
             throw;
@@ -325,7 +355,7 @@ class PackStore
         var dest = replace ? source : Available(target);
         var stage = Path.Combine(root, ".edit-" + Guid.NewGuid().ToString("N"));
         var output = Path.Combine(stage, "Mods");
-        var backup = Path.Combine(root, ".trash-" + Guid.NewGuid().ToString("N") + "-" + name);
+        var backup = Path.Combine(root, ".trash-" + TrashId() + "-" + name);
         try
         {
             Directory.CreateDirectory(output);
