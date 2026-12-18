@@ -66,8 +66,15 @@ class Program
                 else continue;
                 Show(selected);
                 if (selected.GameMissing.Length != 0) continue;
-                Console.Write("M 扫描本地模组，Y 保存游戏路径，其他键返回 > ");
+                Console.Write("M 扫描本地模组，P 管理整合包，Y 保存游戏路径，其他键返回 > ");
                 var action = Console.ReadLine();
+                if (String.Equals(action, "P", StringComparison.OrdinalIgnoreCase))
+                {
+                    var storage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "StardewModManager", "Modpacks");
+                    PackMenu.Run(new PackStore(Path.Combine(selected.Root, "Mods"), storage));
+                    continue;
+                }
                 if (String.Equals(action, "M", StringComparison.OrdinalIgnoreCase))
                 {
                     ModScanner.Scan(Path.Combine(selected.Root, "Mods")).Print();

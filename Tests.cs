@@ -2,7 +2,7 @@
 using System.IO;
 using System.Linq;
 
-class Tests
+partial class Tests
 {
     static void Assert(bool ok, string label)
     {
@@ -122,6 +122,7 @@ class Tests
             Assert(Program.DisplayVersion("4.6.0-beta.1+abc") == "4.6.0-beta.1" &&
                 Program.DisplayVersion("未知") == "未知", "prerelease and unknown");
             ScanTests(temp);
+            PackTests(temp);
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
