@@ -197,4 +197,102 @@ class PackStore
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
+    string Available(string name)
+    {
+        string path = Path.GetDirectoryName(ModsPath(name));
+        if (Directory.Exists(path) || File.Exists(path)) throw new IOException("名称已占用，请换一个名称。");
+        return path;
+    }
+
+    public void Rename(string name, string target)
+    {
+        Inspect(name);
+        string source = Path.GetDirectoryName(ModsPath(name));
+        string dest = Available(target);
+        bool current = Ids.Equals(Current(), name);
+        Directory.Move(source, dest);
+        try { if (current) Switch(target); }
+        catch { Directory.Move(dest, source); throw; }
+    }
+
+    public void Archive(string name)
+    {
+        Inspect(name);
+        string source = Path.GetDirectoryName(ModsPath(name));
+        string dest = Path.Combine(root, ".trash-" + Guid.NewGuid().ToString("N") + "-" + name);
+        bool current = Ids.Equals(Current(), name);
+        Directory.Move(source, dest);
+        try { if (current) File.Delete(active); }
+        catch { Directory.Move(dest, source); throw; }
+    }
+
+    public string[] Trash()
+    {
+        if (!Directory.Exists(root)) return new string[0];
+        RejectLink(root);
+        return Directory.GetDirectories(root, ".trash-*").Select(Path.GetFileName)
+            .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^\.trash-[a-f0-9]{32}-.+$"))
+            .OrderBy(n => n.Substring(40)).ToArray();
+    }
+
+    public void Restore(string token, string name)
+    {
+        if (!Trash().Contains(token)) throw new InvalidDataException("回收站记录已变化");
+        string source = Path.Combine(root, token);
+        RejectLink(source);
+        string dest = Available(name);
+        Directory.Move(source, dest);
+        try { Inspect(name); }
+        catch { Directory.Move(dest, source); throw; }
+    }
+
+    public List<LocalMod> Choices(string name)
+    {
+        var existing = Inspect(name).Mods;
+        var ids = new HashSet<string>(existing.Select(m => m.Id), Ids);
+        return existing.Concat(Library().Mods.Where(m => !ids.Contains(m.Id))).ToList();
+    }
+
+    public void Revise(string name, string target, string[] ids)
+    {
+        bool replace = target == null;
+        var existing = Inspect(name).Mods;
+        var retained = new HashSet<string>(existing.Select(m => m.Id), Ids);
+        var selection = Resolve(existing.Concat(Library().Mods.Where(m => !retained.Contains(m.Id))), ids);
+        var implicitRemoval = selection.Where(m => retained.Contains(m.Id) && !ids.Contains(m.Id, Ids)).ToList();
+        if (implicitRemoval.Count > 0)
+            throw new InvalidDataException("其他模组仍依赖 " + String.Join(", ", implicitRemoval.Select(m => m.Name)) + "，请保留这些前置或移除依赖它们的模组。");
+        var source = Path.GetDirectoryName(ModsPath(name));
+        var dest = replace ? source : Available(target);
+        var stage = Path.Combine(root, ".edit-" + Guid.NewGuid().ToString("N"));
+        var output = Path.Combine(stage, "Mods");
+        var backup = Path.Combine(root, ".trash-" + Guid.NewGuid().ToString("N") + "-" + name);
+        try
+        {
+            Directory.CreateDirectory(output);
+            foreach (var mod in selection.OrderByDescending(m => retained.Contains(m.Id)))
+            {
+                if (Ids.Equals(mod.Folder, library)) throw new InvalidDataException("模组不能位于库根目录");
+                string folder = Path.GetFileName(mod.Folder);
+                if (!retained.Contains(mod.Id))
+                {
+                    int number = 1;
+                    while (Directory.Exists(Path.Combine(output, number.ToString("D3") + "-" + folder))) number++;
+                    folder = number.ToString("D3") + "-" + folder;
+                }
+                var path = Path.Combine(output, folder);
+                if (Directory.Exists(path)) throw new IOException("模组目录重名：" + folder);
+                CopyTree(mod.Folder, path, true);
+            }
+            var actual = Validate(output);
+            if (!new HashSet<string>(selection.Select(m => m.Id), Ids).SetEquals(actual.Mods.Select(m => m.Id)))
+                throw new InvalidDataException("模组清单已变化，请重新扫描");
+            File.WriteAllText(Path.Combine(stage, "selection.json"),
+                new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(actual.Mods.Select(m => m.Id).ToArray()));
+            if (replace) Directory.Move(source, backup);
+            try { Directory.Move(stage, dest); }
+            catch { if (replace) Directory.Move(backup, source); throw; }
+        }
+        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
 }

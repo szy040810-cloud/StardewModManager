@@ -117,6 +117,15 @@ class Manager
         };
         Btn("Cancel").Click += delegate { CloseDialog(); };
         Btn("Accept").Click += delegate { if (accept != null) Run(accept); };
+        Btn("Manage").Click += delegate { Run(() => Manage(false)); };
+        Btn("Trash").Click += delegate { Run(() => Manage(true)); };
+        Btn("Back").Click += delegate { CloseManager(); };
+        Get<ComboBox>("Deleted").SelectionChanged += delegate {
+            var item = Get<ComboBox>("Deleted").SelectedItem as ComboBoxItem;
+            if (item != null) Get<TextBox>("Target").Text = ((string)item.Tag).Substring(40);
+        };
+        foreach (var op in new[] { "Apply", "Rename", "Duplicate", "Archive", "Restore" })
+            Btn(op).Click += delegate { Run(() => Change(op)); };
         Window.Closing += (s,e) => {
             if (Busy) { e.Cancel = true; Text("Status", "请等待操作完成或先退出游戏。"); }
         };
@@ -133,7 +142,8 @@ class Manager
         catch (Exception ex)
         {
             Text("Status", ex.Message);
-            if (Get<Grid>("Shade").IsVisible) Text("Warning", ex.Message);
+            if (Get<Grid>("ManageLayer").IsVisible) Text("ManageError", ex.Message);
+            else if (Get<Grid>("Shade").IsVisible) Text("Warning", ex.Message);
             else Dialog("操作未完成", ex.Message, null, null);
         }
         finally { Busy = false; Window.IsEnabled = true; }
@@ -197,10 +207,10 @@ class Manager
         Text("Heading", "本地模组库");
         Text("Summary", "");
         Text("Details", "");
-        Visible("Actions", false);
+        Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
         Visible("NoPacks", false);
-        Btn("Remember").IsEnabled = Btn("Refresh").IsEnabled = Btn("Library").IsEnabled = game != null;
+        Btn("Trash").IsEnabled = Btn("Remember").IsEnabled = Btn("Refresh").IsEnabled = Btn("Library").IsEnabled = game != null;
         if (game == null)
         {
             Text("Versions", "未找到游戏");
@@ -219,7 +229,7 @@ class Manager
     {
         pack = name;
         bool library = pack == null;
-        Visible("Actions", false);
+        Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
         mods.ItemsSource = null;
         Text("Heading", name ?? "本地模组库");
@@ -246,7 +256,7 @@ class Manager
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
         if (scan.Mods.Count > 0) mods.SelectedIndex = 0;
         Visible("Creation", library);
-        Visible("Actions", !library);
+        Visible("Actions", !library); Visible("Manage", !library);
         Btn("Create").IsEnabled = scan.Mods.Count > 0;
         Btn("Launch").IsEnabled = game.ApiMissing.Length == 0;
         Text("Status", library ? "勾选模组后创建独立副本，必需前置会自动加入。" :
@@ -274,6 +284,70 @@ class Manager
         Text("Status", "已创建「" + name + "」，请核对模组列表。");
     }
 
+    void CloseManager()
+    {
+        Visible("ManageLayer", false);
+        Get<Grid>("Shell").IsEnabled = true;
+        Text("Status", "就绪");
+    }
+
+    async Task Manage(bool trash)
+    {
+        var choices = Get<ListBox>("Choices");
+        choices.Items.Clear();
+        var target = Get<TextBox>("Target");
+        target.Text = trash ? "" : pack;
+        var deleted = Get<ComboBox>("Deleted");
+        deleted.Items.Clear();
+        Text("ManageError", "");
+        Text("ManageTitle", trash ? "回收站与编辑前备份" : "管理「" + pack + "」");
+        Text("ManageHelp", trash ? "选择一个版本恢复。若有同名包，请修改目标名称。" :
+            "勾选要保留或加入的模组。保存选择会备份旧包。复制和重命名请填写新名称。");
+        foreach (string button in new[] { "Archive", "Rename", "Duplicate", "Apply", "Choices" }) Visible(button, !trash);
+        Visible("Deleted", trash);
+        Visible("Restore", trash);
+        if (trash)
+        {
+            foreach (string token in store.Trash())
+                deleted.Items.Add(new ComboBoxItem { Content = token.Substring(40) + "   ·   " + token.Substring(7, 8), Tag = token });
+            if (deleted.Items.Count == 0) throw new InvalidOperationException("回收站为空。");
+            deleted.SelectedIndex = 0;
+        }
+        else
+        {
+            var entries = await Task.Run(() => store.Choices(pack));
+            foreach (var mod in entries)
+            {
+                bool included = mod.Folder.StartsWith(store.ModsPath(pack) + "\\", StringComparison.OrdinalIgnoreCase);
+                choices.Items.Add(new CheckBox { Tag = mod.Id, IsChecked = included,
+                    Content = mod.Name + "    " + mod.Version + "    ·    " + mod.Id + (included ? "    已在包内" : "") });
+            }
+        }
+        Visible("ManageLayer", true);
+        Get<Grid>("Shell").IsEnabled = false;
+        Text("Status", "就绪");
+    }
+
+    async Task Change(string operation)
+    {
+        string name = pack;
+        string target = Get<TextBox>("Target").Text.Trim();
+        string[] selected = Get<ListBox>("Choices").Items.Cast<CheckBox>().Where(c => c.IsChecked == true)
+            .Select(c => (string)c.Tag).ToArray();
+        string token = Get<ComboBox>("Deleted").SelectedItem == null ? null :
+            (string)((ComboBoxItem)Get<ComboBox>("Deleted").SelectedItem).Tag;
+        if (operation == "Apply" && target != name) throw new InvalidOperationException("修改名称请使用重命名或复制。");
+        await Task.Run(() => {
+            if (operation == "Rename") store.Rename(name, target);
+            else if (operation == "Duplicate") store.Revise(name, target, selected);
+            else if (operation == "Archive") store.Archive(name);
+            else if (operation == "Restore") store.Restore(token, target);
+            else store.Revise(name, null, selected);
+        });
+        CloseManager();
+        await ShowMods(operation == "Archive" ? null : target);
+        Text("Status", operation == "Archive" ? "已移入回收站，可随时恢复。" : "已保存「" + target + "」。");
+    }
     async Task Edit()
     {
         var row = mods.SelectedItem as ModRow;
