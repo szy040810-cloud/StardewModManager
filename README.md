@@ -2,7 +2,7 @@
 
 星露谷物语模组管理器。玩家可以在同一份游戏上创建多个整合包，点击包名查看模组，点击「启动」加载该包。
 
-目前处于设计阶段，尚无可运行程序。参见[开发日志](DEVELOPMENT.md)。
+当前可运行 Windows 定位原型，整合包管理仍在设计中。参见[开发日志](DEVELOPMENT.md)。
 
 | 编号 | 需求 |
 | --- | --- |
@@ -15,7 +15,7 @@
 
 ## v0.1 接手入口
 
-先看[自动定位方案与验收用例](DEVELOPMENT.md#f06)。当前只有文档，下一步是用模拟游戏库验证路径识别。
+在 Windows 64 位项目目录运行 `powershell.exe -NoProfile -File .\build.ps1 -Test` 构建并测试，再运行 `.\bin\StardewModManager.exe`。输入编号选择，B 浏览，R 重新检测，Q 退出。输入 Y 确认后保存至 `%LOCALAPPDATA%\StardewModManager\game.txt`。详见[定位方案](DEVELOPMENT.md#f06)。
 
 开发顺序为定位游戏本体 → 定位 SMAPI → 读取版本 → 扫描模组 → 创建和管理整合包 → 按包启动。
 
