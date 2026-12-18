@@ -613,6 +613,8 @@ class Manager
 
     static string QueryUpdate(string body)
     {
+        // Legacy .NET defaults to SSL3 and TLS 1.0 for this executable.
+        System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
         var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://smapi.io/api/v3.0/mods");
         request.AllowAutoRedirect = false;
         request.Timeout = request.ReadWriteTimeout = 12000;
@@ -644,7 +646,13 @@ class Manager
         Dialog(header, preview + "\n\n" + local, "联网查询此模组", async () => {
             string result;
             try { result = OnlineResult(await Task.Run(() => QueryUpdate(body)), mod); }
-            catch (System.Net.WebException e) { result = "联网查询失败，请稍后重试。\n" + e.Message; }
+            catch (System.Net.WebException e)
+            {
+                result = e.Status == System.Net.WebExceptionStatus.SecureChannelFailure ||
+                    e.Status == System.Net.WebExceptionStatus.TrustFailure
+                    ? "无法与 smapi.io 建立安全连接。请检查系统时间、证书或代理设置。"
+                    : "联网查询失败，请稍后重试。\n" + e.Message;
+            }
             catch (Exception) { result = "响应格式无法识别，暂时无法确认版本。"; }
             Dialog(header, result + "\n\n" + local, null, null);
             Text("Status", "查询结束");
