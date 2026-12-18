@@ -10,6 +10,8 @@ class PackStore
     readonly string library, root, active;
     static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
 
+    public string GameRoot { get { return Path.GetDirectoryName(library); } }
+
     public PackStore(string mods, string storage)
     {
         library = Path.GetFullPath(mods).TrimEnd('\\');

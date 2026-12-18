@@ -90,11 +90,42 @@ partial class Tests
         Assert(store.Current() == "Test" && File.ReadAllText(store.ConfigPath("Test", "Base")) ==
             "{\"speed\":3}", "menu config save and switch");
         store.Switch("休闲");
+        var game = store.GameRoot;
+        Directory.CreateDirectory(Path.Combine(game, "Content"));
+        Directory.CreateDirectory(Path.Combine(game, "smapi-internal"));
+        foreach (var f in new[] { "Stardew Valley.dll", "Stardew Valley.exe", "StardewModdingAPI.dll" })
+            File.WriteAllText(Path.Combine(game, f), "");
+        Reject<InvalidOperationException>(() => GameLauncher.Start(store, "休闲"), "missing SMAPI blocked");
+        File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FakeSmapi.exe"),
+            Path.Combine(game, "StardewModdingAPI.exe"));
+        store.Create("测试 包 & A", new[] { "Fun" });
+        foreach (string name in new[] { "休闲", "联机", "休闲", "测试 包 & A" })
+        {
+            using (var process = GameLauncher.Start(store, name))
+            {
+                if (!process.WaitForExit(10000) || process.ExitCode != 0)
+                    throw new Exception("Fake SMAPI failed");
+            }
+            var args = File.ReadAllLines(Path.Combine(game, "received.txt"));
+            Assert(args.SequenceEqual(new[] { game, "--mods-path", store.ModsPath(name) }),
+                "SMAPI arguments and working directory: " + name);
+        }
+        try
+        {
+            Console.SetIn(new StringReader((Array.IndexOf(store.Names(), "联机") + 1) + "\nL\nY\n\n"));
+            Console.SetOut(transcript);
+            PackMenu.Run(store);
+        }
+        finally { Console.SetIn(input); Console.SetOut(output); }
+        Assert(File.ReadAllLines(Path.Combine(game, "received.txt"))[2] == store.ModsPath("联机") &&
+            transcript.ToString().Contains("退出码 0"), "menu launches viewed pack and waits for exit");
+        Assert(store.Current() == "休闲", "one-off launch preserves chosen default");
         var removed = store.Inspect("Test").Mods.Single(m => m.Id == "Coop").Folder;
         Directory.Move(removed, Path.Combine(temp, "removed"));
         Reject<InvalidDataException>(() => store.Switch("Test"), "removed top level mod detected");
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(b), "manifest.json"), "{");
         Reject<InvalidDataException>(() => store.Switch("联机"), "broken target blocked");
+        Reject<InvalidDataException>(() => GameLauncher.Start(store, "联机"), "broken launch blocked");
         Assert(store.Current() == "休闲", "failed switch preserves current");
         Assert(snapshot.Count == Directory.GetFiles(library, "*", SearchOption.AllDirectories).Length &&
             snapshot.All(kv => File.ReadAllBytes(kv.Key).SequenceEqual(kv.Value)), "original library unchanged");

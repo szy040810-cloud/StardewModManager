@@ -48,7 +48,18 @@ class PackMenu
             var mod = pack.Mods[i];
             Console.WriteLine("[{0}] {1}  {2}  {3}", i + 1, mod.Name, mod.Version, mod.Id);
         }
-        var command = Read("S 切换至此包，C 编辑该包的模组配置，回车返回").ToUpperInvariant();
+        var command = Read("L 启动此包，S 切换至此包，C 编辑该包的模组配置，回车返回").ToUpperInvariant();
+        if (command == "L")
+        {
+            Console.WriteLine("将运行此包中的模组代码。仅启动来源可信的整合包。");
+            if (Read("输入 Y 启动「" + name + "」").ToUpperInvariant() != "Y") return;
+            using (var game = GameLauncher.Start(store, name))
+            {
+                Console.WriteLine("已启动 SMAPI，等待退出后返回整合包列表。");
+                game.WaitForExit();
+                Console.WriteLine("SMAPI 已退出，退出码 {0}。", game.ExitCode);
+            }
+        }
         if (command == "S")
         {
             store.Switch(name);
