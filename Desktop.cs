@@ -446,6 +446,7 @@ class Manager
                 });
         };
         Get<CheckBox>("OnlyUpdates").Click += delegate { FilterRows(); };
+        Btn("Account").Click += delegate { Account(); };
         Btn("Cancel").Click += delegate {
             if (!Busy) CloseDialog();
             else if (checkingBatch)
@@ -651,37 +652,110 @@ class Manager
         return latest > current ? "有可用更新" : "无法确认";
     }
 
-    static string Release(string source)
+    string nexusKey;
+    internal Func<string,string,string> MockNexus = null;
+    string Fetch(string url, string key, string field)
     {
-        string url;
-        bool github = System.Text.RegularExpressions.Regex.IsMatch(source, @"(?i)^GitHub:[\w-]+/[\w.-]+$");
-        if (github) url = "https://api.github.com/repos/" + source.Substring(7) + "/releases/latest";
-        else if (System.Text.RegularExpressions.Regex.IsMatch(source, @"(?i)^Nexus:[0-9]+$"))
-            url = "https://www.nexusmods.com/stardewvalley/mods/" + source.Substring(6);
-        else return null;
-        System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
-        var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
-        request.UserAgent = "StardewModManager/0.1";
-        request.Timeout = request.ReadWriteTimeout = 10000;
-        request.AllowAutoRedirect = false;
-        request.AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate;
-        using (var response = (System.Net.HttpWebResponse)request.GetResponse())
-        using (var reader = new StreamReader(response.GetResponseStream()))
+        string json;
+        if (key != null && MockNexus != null) json = MockNexus(url, key);
+        else
         {
-            if (response.StatusCode != System.Net.HttpStatusCode.OK) return null;
-            string text = reader.ReadToEnd();
-            if (github)
+            System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
+            var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+            req.UserAgent = "StardewModManager/0.1";
+            req.Accept = "application/json";
+            req.AllowAutoRedirect = false;
+            req.Timeout = req.ReadWriteTimeout = 10000;
+            if (key != null)
             {
-                var release = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(text);
-                return release["tag_name"] as string;
+                req.Headers["apikey"] = key;
+                req.Headers["Application-Name"] = "StardewModManager";
+                req.Headers["Application-Version"] = "0.1";
             }
-            var match = System.Text.RegularExpressions.Regex.Match(text,
-                @"(?i)<[^>]+\bid\s*=\s*[""']file-version[""'][^>]*>\s*(?:<[^>]+>\s*)*([vV]?\d+(?:\.\d+){1,3})\s*<");
-            return match.Success ? match.Groups[1].Value : null;
+            using (var res = (System.Net.HttpWebResponse)req.GetResponse())
+            using (var reader = new StreamReader(res.GetResponseStream()))
+            {
+                if ((int)res.StatusCode != 200) throw new InvalidDataException();
+                json = reader.ReadToEnd();
+            }
         }
+        var obj = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string,object>>(json);
+        return obj[field] as string;
     }
 
-    static string CheckRelease(LocalMod mod, string body, out string state)
+    internal async Task BindNexus(string key)
+    {
+        if (String.IsNullOrWhiteSpace(key) || key.Any(ch => ch < 33 || ch > 126))
+            throw new InvalidDataException();
+        string name = await Task.Run(() => Fetch("https://api.nexusmods.com/v1/users/validate.json", key, "name"));
+        if (String.IsNullOrWhiteSpace(name)) throw new InvalidDataException();
+        nexusKey = key;
+        Btn("Account").Content = "N网 · " + name;
+        Btn("Account").ToolTip = name + " · 点击退出授权";
+    }
+
+    void Account()
+    {
+        if (nexusKey != null)
+        {
+            nexusKey = null;
+            Btn("Account").Content = "登录 Nexus Mods";
+            Btn("Account").ToolTip = null;
+            Text("Status", "已退出 Nexus Mods");
+            return;
+        }
+        var panel = new StackPanel { Margin = new System.Windows.Thickness(20) };
+        var popup = new System.Windows.Window { Owner = Window, Title = "登录 Nexus Mods",
+            Width = 420, SizeToContent = System.Windows.SizeToContent.Height, Content = panel,
+            WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner };
+        var link = new Button { Content = "打开 N 网授权页面" };
+        var input = new PasswordBox { MaxLength = 1024, Padding = new System.Windows.Thickness(7) };
+        var bind = new Button { Content = "验证并登录" };
+        var hint = new TextBlock { Text = "请粘贴个人 API Key，仅本次运行有效。", TextWrapping = System.Windows.TextWrapping.Wrap, Margin = new System.Windows.Thickness(0,12,0,12) };
+        panel.Children.Add(link);
+        panel.Children.Add(hint);
+        panel.Children.Add(input);
+        panel.Children.Add(bind);
+        link.Click += delegate {
+            try { System.Diagnostics.Process.Start("https://www.nexusmods.com/users/myaccount?tab=api+access"); }
+            catch { hint.Text = "请在 Nexus Mods 账号设置中打开 API Access。"; }
+        };
+        popup.Closing += (s,e) => { if (!bind.IsEnabled) e.Cancel = true; };
+        bind.Click += async delegate {
+            bind.IsEnabled = false;
+            hint.Text = "正在验证…";
+            try
+            {
+                await BindNexus(input.Password.Trim());
+                bind.IsEnabled = true;
+                popup.Close();
+            }
+            catch (System.Net.WebException ex)
+            {
+                using (var res = ex.Response as System.Net.HttpWebResponse)
+                    hint.Text = res == null ? "连接失败，请检查网络。" :
+                        (int)res.StatusCode == 429 ? "请求频繁，请稍后重试。" :
+                        "验证失败，HTTP " + (int)res.StatusCode + "。请检查密钥和访问权限。";
+            }
+            catch { hint.Text = "请检查个人 API Key 或稍后重试。"; }
+            finally { input.Clear(); bind.IsEnabled = true; }
+        };
+        popup.ShowDialog();
+    }
+
+    internal string Release(string source)
+    {
+        if (System.Text.RegularExpressions.Regex.IsMatch(source, @"(?i)^GitHub:[\w-]+/[\w.-]+\z"))
+            return Fetch("https://api.github.com/repos/" + source.Substring(7) + "/releases/latest", null, "tag_name");
+        if (System.Text.RegularExpressions.Regex.IsMatch(source, @"(?i)^Nexus:[0-9]+\z"))
+        {
+            if (nexusKey == null) throw new InvalidOperationException("请先登录 Nexus Mods");
+            return Fetch("https://api.nexusmods.com/v1/games/stardewvalley/mods/" + source.Substring(6) + ".json", nexusKey, "version");
+        }
+        return null;
+    }
+
+    string CheckRelease(LocalMod mod, string body, out string state)
     {
         state = "无法确认";
         var notes = new List<string>();
@@ -703,12 +777,13 @@ class Manager
                 using (var response = ex.Response as System.Net.HttpWebResponse)
                 {
                     string reason = response == null ? "连接失败" :
-                        (int)response.StatusCode == 403 ? "网站拒绝访问（403），请在浏览器中核对版本" :
+                        (int)response.StatusCode == 403 ? "API 拒绝访问（403），请检查授权或访问权限" :
                         (int)response.StatusCode == 429 ? "请求过于频繁，请稍后重试" :
                         "来源不可用（HTTP " + (int)response.StatusCode + "）";
                     notes.Add(source + "   ·   " + reason);
                 }
             }
+            catch (InvalidOperationException) { notes.Add(source + " · 请先登录 Nexus Mods"); }
             catch (Exception) { notes.Add(source + "   ·   无法解析发布版本"); }
         }
         string advice;
@@ -812,7 +887,7 @@ class Manager
             apiVersion = Program.DisplayVersion(game.ApiVersion), gameVersion = Program.DisplayVersion(game.GameVersion), platform = "Windows" };
         string body = new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload);
         string header = mod.Name + "   ·   本地 " + mod.Version;
-        string preview = "先读取所列 GitHub 或 Nexus 发布页，无法确认时向 smapi.io 查询以下信息。"
+        string preview = "先读取所列 GitHub 或 Nexus 官方接口，无法确认时向 smapi.io 查询以下信息。"
             + "\n" + mod.Id + "  ·  " + String.Join(", ", mod.Sources)
             + "\nWindows  ·  游戏 " + payload.gameVersion + "  ·  SMAPI " + payload.apiVersion;
         Dialog(header, preview + "\n\n" + local, "联网查询此模组", async () => {

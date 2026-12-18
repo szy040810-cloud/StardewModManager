@@ -87,7 +87,7 @@
      <DockPanel>
       <Button Name="Library" Content="本地模组库" DockPanel.Dock="Top" Style="{StaticResource Primary}" Padding="10,11"/>
       <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Text="我的整合包" Margin="9,22,0,10"/>
-      <Button Name="Trash" DockPanel.Dock="Bottom" Content="回收站" Margin="0,10,0,0"/><TextBlock DockPanel.Dock="Bottom" Name="DefaultPack" FontSize="12" Foreground="#567268" TextTrimming="CharacterEllipsis" Margin="8,10,0,2"/>
+      <Button Name="Account" DockPanel.Dock="Bottom" Content="登录 Nexus Mods" Margin="0,10,0,0"/><Button Name="Trash" DockPanel.Dock="Bottom" Content="回收站" Margin="0,10,0,0"/><TextBlock DockPanel.Dock="Bottom" Name="DefaultPack" FontSize="12" Foreground="#567268" TextTrimming="CharacterEllipsis" Margin="8,10,0,2"/>
       <Grid>
        <ListBox Name="Packs" AutomationProperties.Name="整合包列表">
         <ListBox.ItemTemplate>

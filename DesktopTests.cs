@@ -208,6 +208,21 @@ class DesktopTests
             only.IsChecked = false;
             only.RaiseEvent(new System.Windows.RoutedEventArgs(CheckBox.ClickEvent));
         }
+        if (!live)
+        {
+            ui.MockNexus = (url,key) => {
+                if (key != "mock") throw new IOException();
+                if (url.EndsWith("/users/validate.json")) return "{\"name\":\"MockUser\"}";
+                if (url.EndsWith("/games/stardewvalley/mods/1063.json")) return "{\"version\":\"2.7.0\"}";
+                throw new IOException();
+            };
+            await ui.BindNexus("mock");
+            Assert(ui.Release("Nexus:1063") == "2.7.0" && ui.Get<Button>("Account").Content.ToString().Contains("MockUser"), "Nexus account and Automate");
+            await Press("Account");
+            bool blocked = false;
+            try { ui.Release("Nexus:1063"); } catch (InvalidOperationException) { blocked = true; }
+            Assert(blocked, "Nexus logout");
+        }
         Snapshot("library");
         await Press("Report");
         Assert(ui.Get<TextBox>("Editor").Text.Contains("SMAPI"), "diagnostics");
