@@ -22,6 +22,45 @@ class Tests
         return root;
     }
 
+    static void ScanTests(string temp)
+    {
+        var root = Path.Combine(temp, "Mods");
+        Assert(ModScanner.Scan(root).Errors.Count == 1, "missing Mods");
+        Directory.CreateDirectory(root);
+        Assert(ModScanner.Scan(root).Mods.Count == 0, "empty Mods");
+        Action<string,string> write = (folder, json) => {
+            var dir = Directory.CreateDirectory(Path.Combine(root, folder));
+            File.WriteAllText(Path.Combine(dir.FullName, "manifest.json"), json.Replace('\'','"'));
+        };
+        string baseMod = "{'Name':'框架','UniqueID':'A.Core','Version':'1.0.0'}";
+        write("core", baseMod);
+        write("core copy", baseMod.Replace("A.Core","a.core"));
+        write(".disabled", baseMod);
+        write(@"分类\内容 包", @"{ // comment
+            'Name':'内容','Author':'作者','Description':'https://example.org','Version':'2.0',
+            'UniqueID':'Pack','ContentPackFor':{'UniqueID':'A.CORE'},
+            'Dependencies':[{'UniqueID':'Missing','MinimumVersion':'1.1'},
+                {'UniqueID':'Optional','IsRequired':false},], /* test */ }");
+        write("broken", "{");
+        write("missingID", "{'Name':'bad','Version':'1'}");
+        write("badDependency", baseMod.Replace("}", ",'Dependencies':42}"));
+        write("orphan", baseMod.Replace("A.Core","B").Replace("}", ",'ContentPackFor':{'UniqueID':'NoHost'}}"));
+        var before = Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+            .ToDictionary(f => f, f => File.ReadAllText(f));
+        var report = ModScanner.Scan(root);
+        Assert(report.Mods.Count == 4 && report.Skipped.Count == 1, "recursive scan and disabled folder");
+        var pack = report.Mods.Single(m => m.Id == "Pack");
+        Assert(pack.Name == "内容" && pack.Author == "作者" && pack.Version == "2.0" &&
+            pack.Description == "https://example.org", "metadata and JSON comments");
+        Assert(report.Duplicates.Count == 1 && report.Duplicates[0].Contains("core copy"), "duplicate paths");
+        Assert(report.Missing.Count == 2 && report.Missing.Contains("Pack → Missing") &&
+            report.Missing.Contains("B → NoHost"), "required, optional and host resolution");
+        Assert(pack.Dependencies.Any(d => d.Minimum == "1.1"), "minimum version metadata");
+        Assert(report.Errors.Count == 3, "malformed JSON and invalid fields isolated");
+        Assert(before.Count == Directory.GetFiles(root, "*", SearchOption.AllDirectories).Length &&
+            before.All(kv => File.ReadAllText(kv.Key) == kv.Value), "mock files unchanged");
+    }
+
     static int Main()
     {
         var temp = Path.Combine(Path.GetTempPath(), "SMM-" + Guid.NewGuid());
@@ -82,6 +121,7 @@ class Tests
             Assert(Program.DisplayVersion("4.5.2+abc") == "4.5.2", "SMAPI display");
             Assert(Program.DisplayVersion("4.6.0-beta.1+abc") == "4.6.0-beta.1" &&
                 Program.DisplayVersion("未知") == "未知", "prerelease and unknown");
+            ScanTests(temp);
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }

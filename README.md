@@ -2,7 +2,7 @@
 
 星露谷物语模组管理器。玩家可以在同一份游戏上创建多个整合包，点击包名查看模组，点击「启动」加载该包。
 
-当前可运行 Windows 定位原型，整合包管理仍在设计中。参见[开发日志](DEVELOPMENT.md)。
+当前可运行 Windows 定位与模组扫描原型，整合包管理仍在设计中。参见[开发日志](DEVELOPMENT.md)。
 
 | 编号 | 需求 |
 | --- | --- |
@@ -15,9 +15,15 @@
 
 ## v0.1 接手入口
 
-在 Windows 64 位项目目录运行 `powershell.exe -NoProfile -File .\build.ps1 -Test` 构建并测试，再运行 `.\bin\StardewModManager.exe`。输入编号选择，B 浏览，R 重新检测，Q 退出。输入 Y 确认后保存至 `%LOCALAPPDATA%\StardewModManager\game.txt`。详见[定位方案](DEVELOPMENT.md#f06)。
+在 Windows 64 位项目目录运行 `powershell.exe -NoProfile -File .\build.ps1 -Test` 构建并测试，再运行 `.\bin\StardewModManager.exe`。输入编号选择，B 浏览，R 重新检测，Q 退出。选中游戏后输入 M 只读扫描该安装的 Mods 目录，输入 Y 则将游戏路径保存至 `%LOCALAPPDATA%\StardewModManager\game.txt`。详见[定位方案](DEVELOPMENT.md#f06)。
 
 开发顺序为定位游戏本体 → 定位 SMAPI → 读取版本 → 扫描模组 → 创建和管理整合包 → 按包启动。
+
+## 本地模组扫描
+
+在选择游戏后输入 M，查看各模组名称、版本、作者、描述、UniqueID、所在目录和依赖。报告末尾汇总重复 ID、未找到的必需依赖、读取异常及跳过项。扫描后返回游戏列表，可再次扫描。
+
+只读取 manifest.json，不加载模组代码。忽略点号开头的子目录、目录和清单的重解析点。超过 2 MiB 的清单报告异常。依赖按 ID 核对，最低版本仅展示。扫描结果不能保证实际加载成功。
 
 ## 整合包启动验收
 

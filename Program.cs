@@ -66,8 +66,14 @@ class Program
                 else continue;
                 Show(selected);
                 if (selected.GameMissing.Length != 0) continue;
-                Console.Write("确认保存此游戏路径？[y/N] ");
-                if (!String.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase)) continue;
+                Console.Write("M 扫描本地模组，Y 保存游戏路径，其他键返回 > ");
+                var action = Console.ReadLine();
+                if (String.Equals(action, "M", StringComparison.OrdinalIgnoreCase))
+                {
+                    ModScanner.Scan(Path.Combine(selected.Root, "Mods")).Print();
+                    continue;
+                }
+                if (!String.Equals(action, "y", StringComparison.OrdinalIgnoreCase)) continue;
                 service.Confirm(selected.Root);
                 Console.WriteLine("已保存游戏路径。");
                 return;
