@@ -201,6 +201,13 @@ class DesktopTests
                 File.ReadAllText(file).Contains(":8"), "external edit protected");
             await Press("Cancel");
             await Press("Library");
+            var toggle = ui.Get<CheckBox>("Unassigned");
+            toggle.IsChecked = true;
+            Assert(list.Items.Count == 1 && ((ModRow)list.Items[0]).Mod.Id == "Sample.Fishing", "unassigned excludes required dependencies");
+            ui.Get<TextBox>("Query").Text = "Sample.Core";
+            Assert(list.Items.Count == 0, "unassigned intersects search");
+            ui.Get<TextBox>("Query").Clear();
+            toggle.IsChecked = false;
             await MakePack("模拟 联机", "Sample.Fishing");
             await Pencil(list, "Sample.Fishing");
             await Press("EditOwners");
@@ -352,24 +359,52 @@ class DesktopTests
         Assert(ui.Get<TextBlock>("Status").Text.Contains("退出码 0"), "game exit and UI restored");
     }
 
+    static async Task ReadOnlyCheck()
+    {
+        await WaitReady();
+        var list = ui.Get<ListBox>("Mods");
+        var toggle = ui.Get<CheckBox>("Unassigned");
+        Assert(list.Items.Count == 12 && toggle.IsEnabled, "local library and membership available");
+        toggle.IsChecked = true;
+        Assert(list.Items.Count == 1 && ((ModRow)list.Items[0]).Mod.Id == "Pathoschild.Automate", "only Automate unassigned");
+        await Pencil(list, "Pathoschild.Automate");
+        Assert(ui.Get<StackPanel>("OwnerItems").Children.OfType<CheckBox>().Single(b => (string)b.Tag == "1").IsChecked == false, "Automate unchecked in pack 1");
+        await Press("DismissLabels");
+        toggle.IsChecked = false;
+        await Pencil(list, "SMAPI.ConsoleCommands");
+        Assert(ui.Get<StackPanel>("OwnerItems").Children.OfType<CheckBox>().Single(b => (string)b.Tag == "1").IsChecked == true, "Console Commands checked in pack 1");
+        await Press("DismissLabels");
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
+        bool readOnly = args.Length == 1 && args[0] == "--check-local-membership";
         live = args.Length == 1 && args[0] == "--live";
         root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, (live ? "live-" : "mock-") + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
         Directory.CreateDirectory(root);
         Console.WriteLine(root);
         string game = Path.Combine(root, "模拟游戏");
-        if (!live) Mock(game);
+        if (!live && !readOnly) Mock(game);
+        if (!live && !readOnly)
+        {
+            string log = Path.Combine(root, "sample.log");
+            var sample = new LocalMod { Name = "Demo", Version = "1.2.0", Sources = new[] { "Nexus:42" } };
+            File.WriteAllText(log, "[12:00:00 ALERT SMAPI]    Demo 1.10.0: https://www.nexusmods.com/stardewvalley/mods/42");
+            if (!Manager.UpdatesFor(new[] { sample }, log).Contains("→ 1.10.0")) throw new Exception("version ordering");
+            sample.Sources = new[] { "Nexus:43" };
+            if (Manager.UpdatesFor(new[] { sample }, log).Contains("→")) throw new Exception("source mismatch");
+            Console.WriteLine("PASS update ordering and source identity");
+        }
         var app = new Application();
-        ui = new Manager(root, live ? null : game);
+        ui = readOnly ? new Manager(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StardewModManager"), null) : new Manager(root, live ? null : game);
         ui.Window.ShowInTaskbar = false;
         ui.Window.ShowActivated = false;
         ui.Window.WindowStartupLocation = WindowStartupLocation.Manual;
         ui.Window.Left = -15000;
         ui.Window.Top = -15000;
         ui.Window.ContentRendered += async delegate {
-            try { await Exercise(); Console.WriteLine("Desktop checks: " + count); result = 0; }
+            try { if (readOnly) await ReadOnlyCheck(); else await Exercise(); Console.WriteLine("Desktop checks: " + count); result = 0; }
             catch (Exception ex) { Console.Error.WriteLine(ex); }
             finally { app.Shutdown(); }
         };

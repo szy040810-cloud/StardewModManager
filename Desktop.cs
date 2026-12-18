@@ -269,9 +269,13 @@ class Manager
         });
         CloseLabels();
         if (pack != null && changes.ContainsKey(pack)) { await ShowMods(pack); return; }
+        await UpdateMembershipFilter();
         RefreshLabels();
-        mods.SelectedItem = row;
-        mods.ScrollIntoView(row);
+        if (mods.Items.Contains(row))
+        {
+            mods.SelectedItem = row;
+            mods.ScrollIntoView(row);
+        }
         Describe();
         Text("Status", "已保存备注、标签和所属整合包。");
     }
@@ -287,12 +291,43 @@ class Manager
         FilterRows();
     }
 
+    HashSet<string> assigned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    async Task UpdateMembershipFilter()
+    {
+        var toggle = Get<CheckBox>("Unassigned");
+        Visible("Unassigned", pack == null);
+        toggle.IsEnabled = false;
+        if (pack != null) return;
+        var invalid = new List<string>();
+        assigned = await Task.Run(() => {
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in store.Names())
+            {
+                try { ids.UnionWith(store.Inspect(name).Mods.Select(m => m.Id)); }
+                catch (Exception) { invalid.Add(name); }
+            }
+            return ids;
+        });
+        if (invalid.Count > 0)
+        {
+            toggle.IsChecked = false;
+            toggle.Content = "归属待核对";
+            toggle.ToolTip = "无法核对：" + String.Join("、", invalid);
+            ToolTipService.SetShowOnDisabled(toggle, true);
+            return;
+        }
+        toggle.IsEnabled = true;
+        toggle.Content = "未加入整合包 (" + rows.Count(m => !assigned.Contains(m.Mod.Id)) + ")";
+        toggle.ToolTip = "只显示没有加入任何整合包的模组";
+    }
+
     void FilterRows()
     {
         var filter = Get<ComboBox>("Filter");
         string q = Get<TextBox>("Query").Text.Trim();
         string group = filter.SelectedItem as string;
-        var shown = rows.Where(r => (filter.SelectedIndex <= 0 ||
+        var shown = rows.Where(r => (pack != null || Get<CheckBox>("Unassigned").IsChecked != true || !assigned.Contains(r.Mod.Id)) && (filter.SelectedIndex <= 0 ||
             (filter.SelectedIndex == 1 ? r.Label[1] == "" : r.Label.Skip(1).Any(v => "· " + v == group))) &&
             (r.Title + " " + r.Mod.Name + " " + r.Mod.Author + " " + r.Mod.Id).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         mods.ItemsSource = shown;
@@ -337,6 +372,8 @@ class Manager
         };
         Btn("DismissLabels").Click += delegate { CloseLabels(); };
         Btn("SaveLabels").Click += delegate { Run(SaveLabels); };
+        Get<CheckBox>("Unassigned").Checked += delegate { FilterRows(); };
+        Get<CheckBox>("Unassigned").Unchecked += delegate { FilterRows(); };
         Get<TextBox>("Query").TextChanged += delegate { FilterRows(); };
         Get<ComboBox>("Filter").SelectionChanged += delegate { FilterRows(); };
         games.SelectionChanged += delegate {
@@ -367,6 +404,15 @@ class Manager
         }); };
         Btn("Library").Click += delegate { Run(() => ShowMods(null)); };
         Btn("Refresh").Click += delegate { Run(() => ShowMods(pack)); };
+        Btn("Updates").Click += delegate {
+            Run(async () => {
+                string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "StardewValley", "ErrorLogs", "SMAPI-latest.txt");
+                var scope = rows.Select(r => r.Mod).ToArray();
+                string result = await Task.Run(() => UpdatesFor(scope, log));
+                Dialog("更新提示 · " + (pack ?? "本地模组库"), result, null, null);
+            });
+        };
         Btn("Report").Click += delegate {
             Dialog("检测详情", report + "\n\n游戏定位\n" + String.Join("\n", locator.Diagnostics), null, null);
         };
@@ -475,6 +521,8 @@ class Manager
 
     async Task SelectGame(Installation selected)
     {
+        Visible("Unassigned", false);
+        Get<CheckBox>("Unassigned").IsChecked = false;
         game = selected;
         store = null;
         report = "";
@@ -534,6 +582,7 @@ class Manager
         rows = scan.Mods.Select(m => new ModRow { Mod = m,
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
+        await UpdateMembershipFilter();
         RefreshLabels();
         Visible("Creation", library);
         Visible("Actions", !library); Visible("Manage", !library);
@@ -541,6 +590,50 @@ class Manager
         Btn("Launch").IsEnabled = game.ApiMissing.Length == 0;
         Text("Status", library ? "勾选模组后创建独立副本，必需前置会自动加入。" :
             game.ApiMissing.Length > 0 ? "SMAPI 不完整，请查看检测详情。" : "启动此包不会更改默认选择。");
+    }
+
+    internal static string UpdatesFor(IEnumerable<LocalMod> mods, string log)
+    {
+        var lines = new List<string>();
+        string text = "";
+        try
+        {
+            using (var file = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var reader = new StreamReader(file)) text = reader.ReadToEnd();
+            lines.Add("SMAPI 本机日志  ·  " + File.GetLastWriteTime(log).ToString("yyyy-MM-dd HH:mm"));
+        }
+        catch (IOException) { lines.Add("暂无可读的 SMAPI 日志"); }
+        catch (UnauthorizedAccessException) { lines.Add("无法读取 SMAPI 日志"); }
+        lines.Add("仅展示最近一次游戏日志中的更新提示。未提示的模组可能未加载或未检查。");
+        var notices = new List<string>();
+        foreach (var mod in mods)
+        {
+            var sources = new List<string>();
+            foreach (string key in mod.Sources)
+            {
+                if (System.Text.RegularExpressions.Regex.IsMatch(key, @"(?i)^Nexus:[0-9]+$"))
+                    sources.Add("https://www.nexusmods.com/stardewvalley/mods/" + key.Substring(6));
+                else if (System.Text.RegularExpressions.Regex.IsMatch(key, @"(?i)^GitHub:[\w.-]+/[\w.-]+$"))
+                    sources.Add("https://github.com/" + key.Substring(7) + "/releases");
+                else sources.Add(key);
+            }
+            lines.Add("\n" + mod.Name + "  ·  本地 " + mod.Version);
+            if (sources.Count == 0) lines.Add("未声明更新来源");
+            lines.AddRange(sources);
+            foreach (string line in text.Split('\n'))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(line,
+                    @"(?i)^\[[^\]]*SMAPI\]\s+" + System.Text.RegularExpressions.Regex.Escape(mod.Name) +
+                    @"\s+([0-9]+(?:\.[0-9]+){1,3}):\s+(https?://\S+)");
+                if (!match.Success || !sources.Any(s => String.Equals(s.Replace("www.", "").TrimEnd('/'),
+                    match.Groups[2].Value.Replace("www.", "").TrimEnd('/'), StringComparison.OrdinalIgnoreCase))) continue;
+                Version installed, offered;
+                if (Version.TryParse(mod.Version, out installed) && Version.TryParse(match.Groups[1].Value, out offered) && offered > installed)
+                    notices.Add(mod.Name + "  " + mod.Version + " → " + offered);
+            }
+        }
+        lines.Insert(2, notices.Count == 0 ? "\n未匹配到可确认的新版" : "\n可更新\n" + String.Join("\n", notices.Distinct()));
+        return String.Join(Environment.NewLine, lines);
     }
 
     void Describe()
@@ -609,7 +702,7 @@ class Manager
                 await Task.Run(() => store.Archive(name));
                 CloseDialog();
                 if (name == pack) await ShowMods(null);
-                else RefreshSidebar(pack);
+                else { RefreshSidebar(pack); if (pack == null) { await UpdateMembershipFilter(); FilterRows(); } }
                 Text("Status", "「" + name + "」已移入回收站");
             });
             return;

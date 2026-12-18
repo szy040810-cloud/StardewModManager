@@ -131,7 +131,7 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel>
        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-        <Button Name="Manage" Content="管理整合包" Margin="0,0,7,0" Visibility="Collapsed"/><Button Name="Report" Content="检测详情"/>
+        <Button Name="Manage" Content="管理整合包" Margin="0,0,7,0" Visibility="Collapsed"/><Button Name="Updates" Content="更新提示" Margin="0,0,7,0"/><Button Name="Report" Content="检测详情"/>
         <Button Name="Refresh" Margin="7,0,0,0" Content="重新扫描"/>
        </StackPanel>
        <TextBlock Name="Heading" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -139,7 +139,7 @@
       <StackPanel Grid.Row="1"><TextBlock Name="Summary" Margin="1,7,0,9" FontSize="13" Foreground="#506D61" TextWrapping="Wrap"/>
       <DockPanel Grid.Row="1" Margin="0,0,0,8">
 
-       <ComboBox Name="Filter" Width="123" DockPanel.Dock="Right" VerticalContentAlignment="Center" Margin="8,0,0,0"/>
+       <CheckBox Name="Unassigned" Content="未加入整合包" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed"/><ComboBox Name="Filter" Width="123" DockPanel.Dock="Right" VerticalContentAlignment="Center" Margin="8,0,0,0"/>
        <TextBlock Text="搜索" VerticalAlignment="Center" Margin="0,0,8,0"/>
        <TextBox Name="Query" ToolTip="搜索原名、备注名、标签、作者或 ID"/>
       </DockPanel></StackPanel>

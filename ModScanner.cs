@@ -14,6 +14,7 @@ class Requirement
 
 class LocalMod
 {
+    public string[] Sources = new string[0];
     public string Name, Author, Version, Description, Id, Folder;
     public List<Requirement> Dependencies = new List<Requirement>();
 }
@@ -97,6 +98,8 @@ class ModScanner
             Author = Field(map, "Author"), Version = Field(map, "Version", true),
             Description = Field(map, "Description"), Id = Field(map, "UniqueID", true) };
         object value;
+        if (map.TryGetValue("UpdateKeys", out value) && value is object[])
+            mod.Sources = ((object[])value).OfType<string>().Where(k => !String.IsNullOrWhiteSpace(k)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (map.TryGetValue("ContentPackFor", out value) && value != null)
             mod.Dependencies.Add(ParseDependency(value, true));
         if (map.TryGetValue("Dependencies", out value) && value != null)
