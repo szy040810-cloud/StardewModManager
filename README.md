@@ -1,12 +1,12 @@
-# StardewModManager 星露谷模组管理器
+﻿# StardewModManager 星露谷模组管理器
 
-[下载 Windows 便携版 v0.1](https://github.com/szy040810-cloud/StardewModManager/releases/download/v0.1/StardewModManager-v0.1-Windows.zip) · [N 网认证教程](#nexus) · [创建整合包](#packs) · [更新模组](#updates)
+[下载 Windows 便携版 v0.2](https://github.com/szy040810-cloud/StardewModManager/releases/download/v0.2/StardewModManager-v0.2-Windows.zip) · [N 网认证教程](#nexus) · [创建整合包](#packs) · [分享与导入](#share) · [更新模组](#updates)
 
 想在同一台电脑上切换「休闲」和「联机」两套模组？你可以为它们分别保存模组和配置，启动时选择要用的整合包。**本地管理和启动游戏无需登录 N 网。** 如果想从 Nexus Mods 查询新版或下载文件，请先完成下面的认证。
 
 ## 第一次打开
 
-1. 解压下载的 ZIP，双击 `StardewModManager.exe`。从 [Releases](https://github.com/szy040810-cloud/StardewModManager/releases/tag/v0.1) 下载时，选择文件名以 `Windows.zip` 结尾的附件。
+1. 解压下载的 ZIP，双击 `StardewModManager.exe`。从 [Releases](https://github.com/szy040810-cloud/StardewModManager/releases/tag/v0.2) 下载时，选择文件名以 `Windows.zip` 结尾的附件。
 2. 看窗口顶部的游戏和 SMAPI 版本。找不到游戏时，手动选择包含 `Stardew Valley.exe` 的游戏目录。需要加载模组时，请先安装 [SMAPI](https://smapi.io/)，再点「重新检测」。
 3. 打开「本地模组库」。点「导入模组」选择一个或多个 ZIP，每个 ZIP 只放一个模组。单个导入后可直接编辑备注和标签，批量导入会跳过重复项。新模组在本次运行中置顶并标「新」。
 
@@ -58,6 +58,15 @@
 
 鼠标移到整合包名称上，点击星标置顶，点击「⋯」编辑模组、重命名或复制。删除整合包后可以从「回收站」恢复。
 
+<a id="share"></a>
+
+## 分享和导入整合包
+
+1. 在左侧整合包旁点击「⋯」→「分享整合包」→「复制分享码」。把完整的 SMM1- 分享码发给对方。分享码包含模组名称、ID、版本、N 网编号、备注和标签。分享前请检查私人备注。模组文件、配置、存档和账号密钥不会随码发送。
+2. 接收方点击「导入整合包」，粘贴分享码并解析。检查来源和版本，填写一个未使用的整合包名称。本机已有的模组会复用本机版本。
+3. 缺少模组时，普通账号逐项点 N 网编号打开文件页，下载后回到对应行点「选择 ZIP」。Premium 账号登录后可点击「Premium 自动获取」。程序优先匹配分享版本，否则尝试唯一主文件。无法自动获取的项目可手动选择 ZIP。
+4. 补齐模组并处理重复 ID 后点击「导入整合包」。标签会合并，本机已有备注优先保留。下载的模组会加入本地库，即使关闭预览也会保留。请只安装可信来源的文件。
+
 <a id="updates"></a>
 
 ## 检查和安装更新
@@ -70,6 +79,6 @@
 
 **Premium 账号**可以选「自动下载」尝试直接下载。如果有多个候选主文件或下载失败，改用上面的手动方式。[Nexus 下载接口说明](https://github.com/Nexus-Mods/node-nexus-api/blob/master/docs/classes/_nexus_.nexus.md#getdownloadurls)
 
-确认模组名称、版本和目标目录后再安装。v0.1 支持只包含一个模组的 ZIP，会核对模组 ID 和版本，保留原来的 `config.json`。旧版目录会备份到同级的 `.smm-backup-…`。在「回收站」按版本和来源恢复或彻底删除。恢复会连同配置一起还原，并保留替换前的版本。如果你还改过其他文件，可以从备份里找回。
+确认模组名称、版本和目标目录后再安装。v0.2 支持只包含一个模组的 ZIP，会核对模组 ID 和版本，保留原来的 `config.json`。旧版目录会备份到同级的 `.smm-backup-…`。在「回收站」按版本和来源恢复或彻底删除。恢复会连同配置一起还原，并保留替换前的版本。如果你还改过其他文件，可以从备份里找回。
 
 更多开发记录见 [DEVELOPMENT.md](DEVELOPMENT.md)。

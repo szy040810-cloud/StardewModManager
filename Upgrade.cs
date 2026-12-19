@@ -14,12 +14,14 @@ partial class Manager
     internal class Catalog { public Listing[] files {get;set;} }
     internal class Mirror { public string URI {get;set;} }
 
-    string DownloadMod(string id, LocalMod mod)
+    string DownloadMod(string id, LocalMod mod, string preferred = null)
     {
         string api = "https://api.nexusmods.com/v1/games/stardewvalley/mods/" + id + "/files";
         var js = new JavaScriptSerializer();
         var files = js.Deserialize<Catalog>(FetchJson(api + ".json", nexusKey)).files
-            .Where(f => f.category_name == "MAIN" && f.file_id > 0 && CompareRelease(mod.Version,f.version) == "有可用更新").ToArray();
+            .Where(f => f.category_name == "MAIN" && f.file_id > 0 && (mod == null || CompareRelease(mod.Version,f.version) == "有可用更新")).ToArray();
+        var exact = files.Where(f => f.version == preferred).ToArray();
+        if (preferred != null && exact.Length == 1) files = exact;
         if (files.Length != 1) throw new InvalidDataException();
         string url = js.Deserialize<Mirror[]>(FetchJson(api + "/" + files[0].file_id + "/download_link.json", nexusKey))[0].URI;
         var uri = new Uri(url);
@@ -27,7 +29,7 @@ partial class Manager
         var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(uri);
         req.AllowAutoRedirect = false;
         req.Timeout = req.ReadWriteTimeout = 30000;
-        req.UserAgent = "StardewModManager/0.1";
+        req.UserAgent = "StardewModManager/0.2";
         string tmp = Path.GetTempFileName();
         try
         {
@@ -115,12 +117,14 @@ partial class Manager
         return picker.FileNames;
     }
 
-    static string AddArchive(string root,string zip,HashSet<string> ids)
+    static string AddArchive(string root,string zip,HashSet<string> ids,string expected = null)
     {
         string stage = Directory.CreateDirectory(Path.Combine(root,".smm-import-"+Guid.NewGuid().ToString("N"))).FullName;
         try
         {
             var next = ExtractMod(zip,stage);
+            if (expected != null && !String.Equals(expected,next.Id,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("ZIP 中的模组 ID 不匹配，未安装。");
             if (ids.Contains(next.Id)) throw new IOException("已存在 " + next.Id + "，请使用更新功能");
             string leaf = next.Folder == stage ? next.Id : Path.GetFileName(next.Folder);
             if (String.IsNullOrWhiteSpace(leaf) || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || leaf.StartsWith(".") || leaf.Trim() != leaf || leaf.EndsWith("."))

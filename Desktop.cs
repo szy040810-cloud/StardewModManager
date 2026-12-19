@@ -10,6 +10,9 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
+
 class Desktop
 {
     [STAThread]
@@ -260,14 +263,7 @@ partial class Manager
             var updated = ReadLabels(labelFile);
             if (alias == "" && values[1] == "") updated.Remove(id);
             else updated[id] = values;
-            string temp = labelFile + "." + Guid.NewGuid().ToString("N");
-            try
-            {
-                File.WriteAllText(temp, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(updated));
-                if (File.Exists(labelFile)) File.Replace(temp, labelFile, null);
-                else File.Move(temp, labelFile);
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
+            WriteLabels(updated);
             return updated;
         });
         CloseLabels();
@@ -576,6 +572,7 @@ partial class Manager
         Btn("Trash").Click += delegate { Run(() => Manage(true)); };
         Btn("Back").Click += delegate { CloseManager(); };
         WireLogin();
+        WireSharing();
         RestoreNexus();
         foreach (var op in new[] { "Apply", "Rename", "Duplicate", "Archive", "Restore" })
             Btn(op).Click += delegate { Run(() => Change(op)); };
@@ -614,7 +611,8 @@ partial class Manager
         catch (Exception ex)
         {
             Text("Status", ex.Message);
-            if (Get<Grid>("LabelLayer").IsVisible) Text("LabelError", ex.Message);
+            if (Get<Grid>("ShareLayer").IsVisible) Text("ShareHint", ex.Message);
+            else if (Get<Grid>("LabelLayer").IsVisible) Text("LabelError", ex.Message);
             else if (Get<Grid>("ManageLayer").IsVisible) Text("ManageError", ex.Message);
             else if (Get<Grid>("Shade").IsVisible) Text("Warning", ex.Message);
             else Dialog("操作未完成", ex.Message, null, null);
@@ -688,7 +686,7 @@ partial class Manager
         Visible("LibraryStart", false); Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
         Visible("NoPacks", false);
-        Btn("Trash").IsEnabled = Btn("Remember").IsEnabled = Btn("Refresh").IsEnabled = Btn("Library").IsEnabled = game != null;
+        Btn("ImportPack").IsEnabled = Btn("Trash").IsEnabled = Btn("Remember").IsEnabled = Btn("Refresh").IsEnabled = Btn("Library").IsEnabled = game != null;
         if (game == null)
         {
             Text("Versions", "未找到游戏");
@@ -804,7 +802,7 @@ partial class Manager
         {
             System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
             var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
-            req.UserAgent = "StardewModManager/0.1";
+            req.UserAgent = "StardewModManager/0.2";
             req.Accept = "application/json";
             req.AllowAutoRedirect = false;
             req.Timeout = req.ReadWriteTimeout = 10000;
@@ -812,7 +810,7 @@ partial class Manager
             {
                 req.Headers["apikey"] = key;
                 req.Headers["Application-Name"] = "StardewModManager";
-                req.Headers["Application-Version"] = "0.1";
+                req.Headers["Application-Version"] = "0.2";
             }
             using (var res = (System.Net.HttpWebResponse)req.GetResponse())
             using (var reader = new StreamReader(res.GetResponseStream()))
@@ -1233,11 +1231,12 @@ partial class Manager
         }
         var menu = new ContextMenu { PlacementTarget = button,
             Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MinWidth = 144 };
-        foreach (string label in new[] { "编辑模组", "重命名", "复制整合包", "设为默认" })
+        foreach (string label in new[] { "编辑模组", "重命名", "复制整合包", "设为默认", "分享整合包" })
         {
             var item = new MenuItem { Header = label, Padding = new Thickness(9,6,12,6) };
             item.Click += delegate {
                 Run(async () => {
+                    if (label == "分享整合包") { OpenShare(name); return; }
                     if (label == "设为默认")
                     {
                         await Task.Run(() => store.Switch(name));

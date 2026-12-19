@@ -526,6 +526,54 @@ class DesktopTests
             Assert(((ModRow)list.Items[0]).Mod.Id=="Sample.More" && !ui.Get<System.Windows.Controls.Grid>("LabelLayer").IsVisible &&
                 ui.Get<TextBox>("Editor").Text.Contains("已存在"), "batch import skips duplicate and pins new rows");
             await Press("Cancel");
+            string sharedCode = ui.EncodePack(name);
+            var decoded = Manager.DecodePack(sharedCode);
+            Assert(decoded.Mods.Any(m=>m.Id=="Sample.Core") && sharedCode.StartsWith("SMM1-"),"share roundtrip");
+            bool badCode=false;
+            try { Manager.DecodePack("SMM1-???"); } catch (InvalidDataException) { badCode=true; }
+            Assert(badCode,"share malformed");
+            bool wrongId=false;
+            try { ui.InstallShared(decoded.Mods.First(),sourceZip); } catch (InvalidDataException) { wrongId=true; }
+            Assert(wrongId,"share wrong archive blocked");
+            var sharedCore=decoded.Mods.First(m=>m.Id=="Sample.Core");
+            sharedCore.Tags=new[]{"来自分享"};
+            sharedCore.Alias="外部备注";
+            await Press("ImportPack");
+            ui.Get<TextBox>("ShareCode").Text=Manager.EncodeData(decoded);
+            await Press("SharePreview");
+            Assert(ui.Get<Button>("ShareFinish").IsEnabled,"share ready");
+            ui.Get<TextBox>("ShareName").Text="收到的整合包";
+            await Press("ShareFinish");
+            var meta = Manager.ReadLabels(Path.Combine(root,"labels.json"))["Sample.Core"];
+            Assert(ui.Get<TextBlock>("Heading").Text=="收到的整合包" && meta.Contains("来自分享") && meta[0]!="外部备注","share merge labels and keep alias");
+            await Press("ImportPack");
+            sharedCore.Id="Missing.Mod";
+            sharedCore.Nexus="1063";
+            ui.Get<TextBox>("ShareCode").Text=Manager.EncodeData(decoded);
+            await Press("SharePreview");
+            Assert(!ui.Get<Button>("ShareFinish").IsEnabled && ui.Get<Button>("ShareAuto").IsVisible,"share missing gated");
+            await Press("ShareClose");
+            bool premium=false;
+            ui.MockNexus=(url,key)=>premium ? "{\"name\":\"Mock\",\"is_premium\":true}" : "{\"name\":\"Mock\",\"is_premium\":false}";
+            await ui.BindNexus("mock");
+            int downloaded=0;
+            ui.MockShareDownload=(number,version)=>{
+                downloaded++;
+                string demo=Path.Combine(root,"share-file.zip");
+                File.WriteAllText(manifestPath,File.ReadAllText(manifestPath).Replace("Sample.More","Missing.Mod"));
+                System.IO.Compression.ZipFile.CreateFromDirectory(freshDir,demo);
+                return demo;
+            };
+            await Press("ImportPack");
+            ui.Get<TextBox>("ShareCode").Text=Manager.EncodeData(decoded);
+            await Press("SharePreview");
+            await Press("ShareAuto");
+            Assert(downloaded==0 && ui.Get<TextBlock>("ShareHint").Text.Contains("普通账号"),"share free manual route");
+            premium=true;
+            await Press("ShareAuto");
+            Assert(downloaded==1 && ui.Get<Button>("ShareFinish").IsEnabled,"share premium fills missing");
+            await Press("ShareClose");
+            await Press("Account");
         }
     }
 
