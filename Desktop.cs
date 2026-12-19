@@ -27,6 +27,7 @@ class ModRow
     internal LocalMod Mod;
     internal string[] Label = new[] { "", "" };
     public string Title { get { return (Label[0] == "" ? Mod.Name : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
+    public bool IsNew { get; set; }
     public string Result { get; set; }
     public string LocalVersion { get { return Mod.Version; } }
     public string Version { get { return Mod.Version + "  " + (Result ?? (Mod.Sources.Length == 0 ? "无更新来源" : "未检查")); } }
@@ -53,7 +54,7 @@ partial class Manager
     readonly TextBox editor;
     PackStore store;
     Installation game;
-    string pack, report = "";
+    string pack;
     bool updating;
     Func<Task> accept;
     internal T Get<T>(string name) where T : FrameworkElement { return (T)Window.FindName(name); }
@@ -475,20 +476,7 @@ partial class Manager
         Btn("Library").Click += delegate { Run(() => ShowMods(null)); };
         Btn("Refresh").Click += delegate { Run(() => ShowMods(pack)); };
         Btn("Batch").Click += delegate { BatchDialog(); };
-        Btn("Updates").Click += delegate {
-            Run(async () => {
-                string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "StardewValley", "ErrorLogs", "SMAPI-latest.txt");
-                var selected = mods.SelectedItem as ModRow;
-                if (selected == null) { Text("Status", "请选择一个模组"); return; }
-                var scope = new[] { selected.Mod };
-                string result = await Task.Run(() => UpdatesFor(scope, log));
-                UpdateDialog(result);
-            });
-        };
-        Btn("Report").Click += delegate {
-            Dialog("检测详情", report + "\n\n游戏定位\n" + String.Join("\n", locator.Diagnostics), null, null);
-        };
+        Btn("ImportMods").Click += delegate { Run(() => ImportArchives(PickArchives(true))); };
         Window.PreviewMouseDown += (sender, e) => {
             var creation = Get<StackPanel>("Creation");
             if (Busy || !creation.IsVisible || creation.IsMouseOver || Btn("NewPack").IsMouseOver) return;
@@ -561,6 +549,18 @@ partial class Manager
             Run(Upgrade);
         }));
         Btn("Upgrade").Click += delegate { Run(Upgrade); };
+        Btn("CloseUpgrade").Click += delegate { CloseUpgrade(); };
+        Btn("AutoZip").Click += delegate { Run(() => ApplyUpgrade(true)); };
+        Btn("LocalZip").Click += delegate { Run(() => ApplyUpgrade(false)); };
+        Btn("WebZip").Click += delegate {
+            try
+            {
+                System.Diagnostics.Process.Start("https://www.nexusmods.com/stardewvalley/mods/" + upgradeId + "?tab=files");
+                Btn("LocalZip").Content = "已下载，选择 ZIP 导入";
+                Text("UpgradeHint","在浏览器选择对应的主文件，点击 Manual Download。下载完成后，回到这里选择刚下载的 ZIP。");
+            }
+            catch (Exception) { Text("UpgradeHint","无法打开浏览器。请自行下载后选择手动导入。"); }
+        };
         Btn("Account").Click += delegate { Account(); };
         Btn("Cancel").Click += delegate {
             if (!Busy) CloseDialog();
@@ -576,6 +576,7 @@ partial class Manager
         Btn("Trash").Click += delegate { Run(() => Manage(true)); };
         Btn("Back").Click += delegate { CloseManager(); };
         WireLogin();
+        RestoreNexus();
         foreach (var op in new[] { "Apply", "Rename", "Duplicate", "Archive", "Restore" })
             Btn(op).Click += delegate { Run(() => Change(op)); };
         Window.Closing += (s,e) => {
@@ -672,7 +673,7 @@ partial class Manager
         Get<CheckBox>("Unassigned").IsChecked = false;
         game = selected;
         store = null;
-        report = "";
+        Visible("ImportMods", false);
         updating = true;
         packs.ItemsSource = null;
         updating = false;
@@ -716,7 +717,7 @@ partial class Manager
         Visible("Mods", true);
         Text("Empty", "未读取到模组");
         Text("Details", "");
-        report = "";
+        Visible("ImportMods", false);
         var names = await Task.Run(() => store.Names());
         updating = true;
         packs.ItemsSource = names;
@@ -726,13 +727,11 @@ partial class Manager
         Text("DefaultPack", "默认  ·  " + (store.Current() ?? "未设置"));
         Text("StartTarget", store.Current() == null ? "原版游戏（未设置默认整合包）" : "默认整合包  ·  " + store.Current());
         var scan = await Task.Run(() => library ? store.Library() : store.Inspect(name));
-        var issues = scan.Errors.Concat(scan.Duplicates).Concat(scan.Missing).Concat(scan.Skipped).ToArray();
-        report = (game.ApiMissing.Length == 0 ? "SMAPI 组件完整" : "SMAPI 缺少 " + String.Join(", ", game.ApiMissing)) +
-            "\n" + (library ? Path.Combine(game.Root, "Mods") : store.ModsPath(name)) + "\n\n" +
-            (issues.Length == 0 ? "未发现清单问题。" : String.Join("\n", issues));
+        Visible("ImportMods", library);
         SetSummary(scan);
         labels = ReadLabels(labelFile);
-        rows = scan.Mods.Select(m => new ModRow { Mod = m,
+        rows = scan.Mods.OrderBy(m => recentFolders.Contains(m.Folder) ? recentFolders.IndexOf(m.Folder) : Int32.MaxValue)
+            .Select(m => new ModRow { Mod = m, IsNew = recentFolders.Contains(m.Folder),
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
         await UpdateMembershipFilter();
@@ -831,6 +830,46 @@ partial class Manager
             throw new InvalidDataException();
         string name = await Task.Run(() => Fetch("https://api.nexusmods.com/v1/users/validate.json", key, "name"));
         if (String.IsNullOrWhiteSpace(name)) throw new InvalidDataException();
+        Directory.CreateDirectory(Path.GetDirectoryName(KeyFile));
+        byte[] plain = System.Text.Encoding.UTF8.GetBytes(key + "\n" + name);
+        string temp = KeyFile + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllBytes(temp, System.Security.Cryptography.ProtectedData.Protect(plain, null,
+                System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            if (File.Exists(KeyFile)) File.Replace(temp, KeyFile, null);
+            else File.Move(temp, KeyFile);
+        }
+        finally
+        {
+            Array.Clear(plain,0,plain.Length);
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+        SetNexus(key,name);
+    }
+
+    string KeyFile { get { return Path.Combine(Path.GetDirectoryName(labelFile),"nexus.dat"); } }
+
+    void RestoreNexus()
+    {
+        if (!File.Exists(KeyFile)) return;
+        try
+        {
+            byte[] plain = System.Security.Cryptography.ProtectedData.Unprotect(File.ReadAllBytes(KeyFile), null,
+                System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            try
+            {
+                string[] parts = System.Text.Encoding.UTF8.GetString(plain).Split(new[] { '\n' }, 2);
+                if (parts.Length != 2 || parts.Any(String.IsNullOrWhiteSpace)) return;
+                SetNexus(parts[0],parts[1]);
+            }
+            finally { Array.Clear(plain,0,plain.Length); }
+        }
+        catch (Exception) { Btn("Account").ToolTip = "无法读取已保存的密钥，请重新登录"; }
+    }
+
+    void SetNexus(string key,string name)
+    {
         nexusKey = key;
         Btn("Account").Content = "N网 · " + name;
         Btn("Account").ToolTip = name + " · 点击退出授权";
@@ -840,6 +879,8 @@ partial class Manager
     {
         if (nexusKey != null)
         {
+            try { File.Delete(KeyFile); }
+            catch (Exception) { Text("Status","无法清除本机密钥，请检查文件权限后重试。"); return; }
             nexusKey = null;
             Btn("Account").Content = "登录 Nexus Mods";
             Btn("Account").ToolTip = null;
@@ -887,6 +928,9 @@ partial class Manager
                         (int)res.StatusCode == 429 ? "请求频繁，请稍后重试。" :
                         "验证失败，HTTP " + (int)res.StatusCode + "。请检查密钥和访问权限。";
             }
+            catch (System.Security.Cryptography.CryptographicException) { hint.Text = "Windows 无法加密密钥，请检查当前用户环境。"; }
+            catch (UnauthorizedAccessException) { hint.Text = "无法写入本机密钥，请检查目录权限。"; }
+            catch (IOException) { hint.Text = "请检查密钥内容和本机数据目录。"; }
             catch { hint.Text = "请检查个人 API Key 或稍后重试。"; }
             finally { Btn("LoginBack").IsEnabled = true; input.Clear(); bind.IsEnabled = true; }
         };
@@ -1250,8 +1294,8 @@ partial class Manager
         Text("ManageError", "");
         Get<Border>("PackPanel").ClearValue(FrameworkElement.MaxWidthProperty);
         Get<Border>("PackPanel").ClearValue(FrameworkElement.MaxHeightProperty);
-        Text("ManageTitle", trash ? "回收站与编辑前备份" : "管理「" + pack + "」");
-        Text("ManageHelp", trash ? "按操作时间排列，包含已删除的整合包和编辑前备份。" :
+        Text("ManageTitle", trash ? "回收站" : "管理「" + pack + "」");
+        Text("ManageHelp", trash ? "包含整合包、编辑前备份和模组旧版本。恢复模组时会同时恢复该版本的配置。" :
             "勾选要保留或加入的模组。保存选择会备份旧包。复制和重命名请填写新名称。");
         foreach (string button in new[] { "Archive", "Rename", "Duplicate", "Apply", "Choices" }) Visible(button, !trash);
         Visible("BinView", trash);
@@ -1262,17 +1306,30 @@ partial class Manager
             Get<Border>("PackPanel").VerticalAlignment = VerticalAlignment.Center;
             var rowsPanel = Get<StackPanel>("BinRows");
             rowsPanel.Children.Clear();
-            foreach (string token in store.Trash())
+            var entries = await Task.Run(() => ReadBin());
+            foreach (var entry in entries)
             {
-                string key = token;
-                var stamp = PackStore.TrashTime(key);
+                string key = entry.Key;
+                var stamp = entry.Time;
                 string when = stamp == DateTime.MinValue ? "时间未知" : stamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-                string title = key.Substring(40);
+                string title = entry.Title;
                 var line = new DockPanel { Margin = new Thickness(10,5,0,5), Tag = key };
                 var recover = new Button { Content = "恢复", Width = 62, Style = (Style)Window.FindResource("Primary"), Padding = new Thickness(4,6,4,6) };
                 var purge = new Button { Content = "彻底删除", Width = 84, Margin = new Thickness(0,0,8,0), Padding = new Thickness(4,6,4,6),
                     Background = System.Windows.Media.Brushes.Firebrick, Foreground = System.Windows.Media.Brushes.White };
                 recover.Click += delegate {
+                    if (entry.Backup != null)
+                    {
+                        if (MessageBox.Show(Window,"恢复「"+title+"」及其配置？当前版本将保留在回收站。\n"+when+"\n"+key,
+                            "恢复模组",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)
+                            Run(async () => {
+                                await Task.Run(() => entry.Apply(false));
+                                CloseManager();
+                                await ShowMods(pack);
+                                Text("Status","已恢复 "+title);
+                            });
+                        return;
+                    }
                     restoreToken = key;
                     target.Text = title;
                     Visible("NameLine", true);
@@ -1281,14 +1338,14 @@ partial class Manager
                 };
                 purge.Click += delegate {
                     if (MessageBox.Show(Window, "永久删除「" + title + "」及此版本的配置？\n" + when + "\n删除后无法恢复。", "彻底删除", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
-                        Run(async () => { await Task.Run(() => store.Purge(key)); await Manage(true); });
+                        Run(async () => { await Task.Run(() => { if (entry.Backup == null) store.Purge(key); else entry.Apply(true); }); await Manage(true); });
                 };
                 foreach (FrameworkElement cell in new FrameworkElement[] { recover, purge, new TextBlock { Text = when, Width = 176, VerticalAlignment = VerticalAlignment.Center } })
                 {
                     DockPanel.SetDock(cell,Dock.Right);
                     line.Children.Add(cell);
                 }
-                line.Children.Add(new TextBlock { Text = title, ToolTip = title, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                line.Children.Add(new TextBlock { Text = title, ToolTip = title + "\n" + key, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
                 rowsPanel.Children.Add(line);
             }
             if (rowsPanel.Children.Count == 0) rowsPanel.Children.Add(new TextBlock { Text = "回收站为空", Margin = new Thickness(12) });

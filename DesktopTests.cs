@@ -166,7 +166,15 @@ class DesktopTests
         if (!live)
         {
             var batch = list.Items.Cast<ModRow>().ToArray();
+            list.SelectedItem = batch[0];
+            batch[0].Mod.Sources = new string[0];
+            await ui.Upgrade();
+            Assert(ui.Get<Button>("LocalZip").IsEnabled && !ui.Get<Button>("WebZip").IsEnabled && !ui.Get<Button>("AutoZip").IsEnabled,"upgrade manual only");
+            await Press("CloseUpgrade");
             batch[0].Mod.Sources = new[] { "Nexus:1" };
+            await ui.Upgrade();
+            Assert(ui.Get<Button>("WebZip").IsEnabled && !ui.Get<Button>("AutoZip").IsEnabled,"upgrade web without key");
+            await Press("CloseUpgrade");
             batch[1].Mod.Sources = new[] { "Nexus:2" };
             int calls = 0;
             batch[1].Result = "有可用更新";
@@ -218,11 +226,21 @@ class DesktopTests
                 throw new IOException();
             };
             await ui.BindNexus("mock");
+            list.SelectedItem = list.Items.Cast<ModRow>().First(r => r.Mod.Sources.Length > 0);
+            await ui.Upgrade();
+            Assert(ui.Get<Button>("AutoZip").IsEnabled && ui.Get<Button>("WebZip").IsEnabled && ui.Get<Button>("LocalZip").IsEnabled,"upgrade three choices");
+            await Press("CloseUpgrade");
+            string credential = Path.Combine(root,"nexus.dat");
+            Assert(!System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(credential)).Contains("mock"),"Nexus protected key");
+            var restarted = new Manager(root,game);
+            restarted.MockNexus = ui.MockNexus;
+            Assert(restarted.Release("Nexus:1063") == "2.7.0" && restarted.Get<Button>("Account").Content.ToString().Contains("MockUser"),"Nexus restored after restart");
+            restarted.Window.Close();
             Assert(ui.Release("Nexus:1063") == "2.7.0" && ui.Get<Button>("Account").Content.ToString().Contains("MockUser"), "Nexus account and Automate");
             await Press("Account");
             bool blocked = false;
             try { ui.Release("Nexus:1063"); } catch (InvalidOperationException) { blocked = true; }
-            Assert(blocked, "Nexus logout");
+            Assert(blocked && !File.Exists(credential), "Nexus logout clears saved key");
         }
         if (!live)
         {
@@ -251,6 +269,19 @@ class DesktopTests
             Assert(rolledBack,"restore after failed replacement");
             string saved=Manager.InstallZip(beforeUpgrade,zip,v=>true);
             Assert(ModScanner.Scan(old).Mods.Single().Version=="2.0.0" && File.ReadAllText(Path.Combine(old,"config.json"))=="custom" && ModScanner.Scan(saved).Mods.Single().Version=="1.0.0","upgrade backup config");
+            string legacyPath = Path.Combine(sandbox,".smm-backup-"+Guid.NewGuid().ToString("N"));
+            Directory.Move(saved,legacyPath);
+            Directory.Move(fresh,Path.Combine(sandbox,".fixture"));
+            var prior = Manager.ModBackups(sandbox,"测试").Single();
+            Assert(prior.Time == DateTime.MinValue && ModScanner.Scan(sandbox).Skipped.Single().EndsWith(".fixture"),"legacy backup excluded from skipped");
+            File.WriteAllText(Path.Combine(old,"config.json"),"after");
+            prior.Apply(false);
+            var newer = Manager.ModBackups(sandbox,"测试").Single();
+            Assert(newer.Time != DateTime.MinValue && newer.Backup.Version=="2.0.0" && File.ReadAllText(Path.Combine(old,"config.json"))=="custom","backup rollback and timestamp");
+            newer.Apply(false);
+            Manager.ModBackups(sandbox,"测试").Single().Apply(true);
+            Assert(!Manager.ModBackups(sandbox,"测试").Any() && File.ReadAllText(Path.Combine(old,"config.json"))=="after","backup undo and purge");
+            Directory.Move(Path.Combine(sandbox,".fixture"),fresh);
         }
         if (!live)
         {
@@ -287,9 +318,7 @@ class DesktopTests
             await Press("Refresh");
         }
         Snapshot("library");
-        await Press("Report");
-        Assert(ui.Get<TextBox>("Editor").Text.Contains("SMAPI"), "diagnostics");
-        await Press("Cancel");
+        Assert(ui.Get<Button>("ImportMods").IsVisible, "import available in library");
         string name = live ? "桌面验证" : "模拟 休闲";
         string id = live ? "spacechase0.GenericModConfigMenu" : "Sample.Core";
         if (live) await MakePack(name, "SMAPI.ConsoleCommands", id);
@@ -481,6 +510,23 @@ class DesktopTests
             Assert(File.ReadAllLines(Path.Combine(game, "received.txt"))[2].EndsWith(name + @"\Mods"), "fake SMAPI path");
         }
         Assert(ui.Get<TextBlock>("Status").Text.Contains("退出码 0"), "game exit and UI restored");
+        if (!live)
+        {
+            await Press("Library");
+            string sourceZip = Path.Combine(root,"upgrade-test","complete.zip");
+            await ui.ImportArchives(new[] { sourceZip });
+            Assert(((ModRow)list.Items[0]).IsNew && ui.Get<System.Windows.Controls.Grid>("LabelLayer").IsVisible, "single import opens editor");
+            await Press("DismissLabels");
+            string otherZip = Path.Combine(root,"more.zip");
+            string freshDir = Path.Combine(root,"upgrade-test","New");
+            string manifestPath = Path.Combine(freshDir,"manifest.json");
+            File.WriteAllText(manifestPath,File.ReadAllText(manifestPath).Replace("Sample.Update","Sample.More"));
+            System.IO.Compression.ZipFile.CreateFromDirectory(freshDir,otherZip);
+            await ui.ImportArchives(new[] { sourceZip,otherZip });
+            Assert(((ModRow)list.Items[0]).Mod.Id=="Sample.More" && !ui.Get<System.Windows.Controls.Grid>("LabelLayer").IsVisible &&
+                ui.Get<TextBox>("Editor").Text.Contains("已存在"), "batch import skips duplicate and pins new rows");
+            await Press("Cancel");
+        }
     }
 
     static async Task ReadOnlyCheck()

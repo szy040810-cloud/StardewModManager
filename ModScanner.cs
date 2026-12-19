@@ -90,6 +90,8 @@ class ModScanner
         return result.ToString();
     }
 
+    public readonly List<LocalMod> Backups = new List<LocalMod>();
+
     static LocalMod Read(FileInfo file)
     {
         if (file.Length > 2097152) throw new FormatException("清单超过 2 MiB");
@@ -127,6 +129,25 @@ class ModScanner
                 { report.Skipped.Add(dir.FullName); continue; }
                 foreach (var child in dir.GetDirectories())
                 {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(child.Name, @"^\.smm-backup-(?:[0-9]{18}-)?[a-f0-9]{32}$") &&
+                        (child.Attributes & FileAttributes.ReparsePoint) == 0)
+                    {
+                        try
+                        {
+                            var manifest = new FileInfo(Path.Combine(child.FullName,"manifest.json"));
+                            if (manifest.Exists && (manifest.Attributes & FileAttributes.ReparsePoint) == 0)
+                            {
+                                report.Backups.Add(Read(manifest));
+                                continue;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            if (ex is OutOfMemoryException) throw;
+                            report.Errors.Add(child.FullName + " — " + ex.Message);
+                            continue;
+                        }
+                    }
                     if (child.Name.StartsWith(".", StringComparison.Ordinal))
                         report.Skipped.Add(child.FullName);
                     else pending.Push(child);
