@@ -649,6 +649,9 @@ class DesktopTests
         await ui.ImportArchives(new[]{baseZip});
         var installed=list.Items.Cast<ModRow>().Where(r=>r.Mod.Id.StartsWith("FlashShifter.")).ToList();
         Assert(installed.Count==3 && installed.All(r=>r.Mod.Version=="1.15.11"),"SVE original desktop import");
+        await ui.PreviewTranslation(zhZip,null);
+        Assert(ui.Window.Title.EndsWith("汉化预览") && installed.All(r=>!File.Exists(ZhPath(r.Mod))),"SVE 10342 preview makes no changes");
+        await Press("ZhClose");
         await ui.ImportArchives(new[]{zhZip});
         var panel=ui.Get<StackPanel>("ZhRows");
         var boxes=panel.Children.OfType<ComboBox>().ToArray();

@@ -218,6 +218,7 @@ partial class Manager
 
     void CloseZh()
     {
+        Window.Title=Window.Title.Replace(" · 汉化预览","");
         Visible("ZhLayer",false);
         Get<Grid>("Shell").IsEnabled=true;
         Get<StackPanel>("ZhRows").Children.Clear();
@@ -330,6 +331,14 @@ partial class Manager
         Text("Status",uninstall?"已卸载汉化并还原原有中文文件。":"已安装汉化，共 "+work.Length+" 个组件。");
     }
 
+    internal async Task PreviewTranslation(string path,LocalMod selected)
+    {
+        var parts=await Task.Run(()=>ReadTranslations(path));
+        if (parts.Length==0) throw new InvalidDataException("请使用「导入模组」安装本体。汉化预览只接受不含 manifest.json、包含 i18n/zh.json 的 ZIP。");
+        ShowZh(parts,selected);
+        Window.Title=Window.Title+" · 汉化预览";
+    }
+
     void WireZh()
     {
         Btn("ZhManage").Click+=delegate {
@@ -341,9 +350,7 @@ partial class Manager
         Btn("ZhPick").Click+=delegate { Run(async delegate {
             string path=PickArchives(false,"选择汉化 ZIP").FirstOrDefault();
             if (path==null) { Text("Status","汉化管理"); return; }
-            var parts=await Task.Run(()=>ReadTranslations(path));
-            if (parts.Length==0) throw new InvalidDataException("请选择不含 manifest.json、包含 i18n/zh.json 的汉化 ZIP。");
-            ShowZh(parts,selectedZh);
+            await PreviewTranslation(path,selectedZh);
         }); };
         Btn("ZhApply").Click+=delegate { Run(()=>CommitZh(false)); };
         Btn("ZhRemove").Click+=delegate { Run(()=>CommitZh(true)); };

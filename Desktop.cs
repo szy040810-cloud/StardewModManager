@@ -16,14 +16,14 @@ using Forms = System.Windows.Forms;
 class Desktop
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
         AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         PackStore.LongPathsEnabled = true;
         var app = new Application();
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StardewModManager");
-        var ui = new Manager(data, null);
+        var ui = new Manager(data, null, args.Length==1 && String.Equals(Path.GetExtension(args[0]),".zip",StringComparison.OrdinalIgnoreCase) ? args[0] : null);
         ui.WireAppLinks();
         app.Run(ui.Window);
     }
@@ -489,7 +489,7 @@ partial class Manager
         Window.ContentRendered += async delegate { await CheckAppVersion(false,readTag); };
     }
 
-    internal Manager(string data, string mockGame)
+    internal Manager(string data, string mockGame, string translationZip=null)
     {
         storage = Path.Combine(data, "Modpacks");
         simulation = mockGame;
@@ -691,7 +691,10 @@ partial class Manager
         Window.Closing += (s,e) => {
             if (Busy) { e.Cancel = true; Text("Status", "请等待操作完成或先退出游戏。"); }
         };
-        Window.Loaded += delegate { Run(() => Detect(false)); };
+        Window.Loaded += delegate { Run(async delegate {
+            await Detect(false);
+            if (translationZip!=null && game!=null) await PreviewTranslation(translationZip,null);
+        }); };
     }
 
     void ConfirmStart(string name, System.Collections.Generic.IEnumerable<string> details)
