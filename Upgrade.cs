@@ -257,8 +257,8 @@ partial class Manager
         var ids = new JavaScriptSerializer().Deserialize<string[]>(File.ReadAllText(marker.FullName));
         var scan = ModScanner.Scan(path);
         if (ids==null || ids.Length<2 || scan.Errors.Count!=0 || scan.Duplicates.Count!=0 || scan.Skipped.Count!=0 ||
-            scan.Backups.Count!=0 || scan.BundleBackups.Count!=0 || !new HashSet<string>(ids,StringComparer.OrdinalIgnoreCase).SetEquals(scan.Mods.Select(m=>m.Id)))
-            throw new InvalidDataException("组件目录有变化，请检查后重试。");
+            scan.Backups.Count!=0 || scan.BundleBackups.Count!=0 || scan.Removed.Count!=0 || !new HashSet<string>(ids,StringComparer.OrdinalIgnoreCase).SetEquals(scan.Mods.Select(m=>m.Id)))
+            throw new InvalidDataException("组件目录有变化，请检查后重试。"+(scan.Errors.Count>0 ? "\n"+scan.Errors[0] : ""));
         return scan.Mods.ToArray();
     }
 
@@ -387,10 +387,12 @@ partial class Manager
         public string Key, Title, Root;
         public DateTime Time;
         public LocalMod Backup;
+        public LocalMod[] Removed;
 
         public void Apply(bool purge)
         {
             var scan = ModScanner.Scan(Root);
+            if (Removed!=null) { RestoreRemoved(this,scan,purge); return; }
             if (scan.BundleBackups.Contains(Key))
             {
                 var bundle=ReadBundle(Key);
@@ -444,6 +446,7 @@ partial class Manager
     internal static IEnumerable<BinEntry> ModBackups(string root,string source)
     {
         var scan=ModScanner.Scan(root);
+        foreach (var entry in RemovedEntries(root,scan,source)) yield return entry;
         foreach (var key in scan.BundleBackups)
         {
             var group=ModScanner.Scan(key).Mods;

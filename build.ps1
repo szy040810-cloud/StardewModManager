@@ -9,7 +9,7 @@ try {
     $wpf = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF"
     $desktop = @('/nologo','/warnaserror',"/r:$wpf\WindowsBase.dll","/r:$wpf\PresentationCore.dll",
         "/r:$wpf\PresentationFramework.dll",'/r:System.Xaml.dll','/r:System.Security.dll','/r:System.Windows.Forms.dll',
-        '/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','Sharing.cs','ArchiveImport.cs','Translations.cs','Upgrade.cs','/resource:Assets\Junimo.png,Junimo.png','/resource:Desktop.xaml,Desktop.xaml','Desktop.cs','GameLauncher.cs',
+        '/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll','Sharing.cs','ArchiveImport.cs','Translations.cs','ModManagement.cs','Upgrade.cs','/resource:Assets\Junimo.png,Junimo.png','/resource:Desktop.xaml,Desktop.xaml','Desktop.cs','GameLauncher.cs',
         'PackStore.cs','PackMenu.cs','ModScanner.cs','GameLocatorService.cs','Program.cs')
     & $compiler /target:winexe /main:Desktop /win32icon:Assets\Junimo.ico /out:bin\StardewModManager.exe @desktop
     if ($LASTEXITCODE) { throw 'Desktop build failed' }

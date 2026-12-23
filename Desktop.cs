@@ -117,10 +117,15 @@ partial class Manager
         }
     }
 
+    static string[] ParseTags(string text)
+    {
+        return text.Split(',', '，', '、').Select(s => s.Trim().TrimStart('#').Trim()).Where(s => s.Length > 0).ToArray();
+    }
+
     bool AddTag()
     {
         var box = Get<ComboBox>("Category");
-        var entries = box.Text.Split(',', '，', '、').Select(s => s.Trim().TrimStart('#').Trim()).Where(s => s.Length > 0).ToArray();
+        var entries = ParseTags(box.Text);
         if (entries.Any(s => s.Length > 30)) { Text("LabelError", "每个标签最多 30 个字符"); return false; }
         foreach (var entry in entries)
             if (!tags.Contains(entry, StringComparer.OrdinalIgnoreCase)) tags.Add(entry);
@@ -234,6 +239,7 @@ partial class Manager
     {
         var row = mods.SelectedItem as ModRow;
         if (row == null) return;
+        Btn("RemoveMod").Content=pack==null?"移入回收站":"从当前包移除";
         var pair = LabelFor(row.Mod.Id);
         Text("Original", row.Mod.Name + "   ·   " + row.Mod.Id);
         Text("LabelError", "");
@@ -393,7 +399,7 @@ partial class Manager
             (filter.SelectedIndex == 1 ? r.Label[1] == "" : r.Label.Skip(1).Any(v => "· " + v == group))) &&
             (r.Title + " " + r.Mod.Name + " " + r.Mod.Author + " " + r.Mod.Id).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         mods.ItemsSource = shown;
-        Btn("Edit").IsEnabled = shown.Count > 0;
+        Btn("BulkManage").IsEnabled = Btn("Edit").IsEnabled = shown.Count > 0;
         if (shown.Count > 0) mods.SelectedItem = shown.Contains(selected) ? selected : shown[0];
         else Text("Details", "");
         Text("Empty", diagnostic ? (Get<TextBox>("ScanIssues").Text.Length == 0 ? "没有匹配的记录" : "") : shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
@@ -567,6 +573,7 @@ partial class Manager
         }); };
         Btn("Library").Click += delegate { Run(() => ShowMods(null)); };
         WireZh();
+        WireBulk();
         Btn("OpenModFolder").Click += delegate {
             var row = mods.SelectedItem as ModRow;
             if (row == null) { Text("Status","请先选择模组"); return; }
@@ -791,6 +798,7 @@ partial class Manager
         packs.ItemsSource = null;
         updating = false;
         rows.Clear();  mods.ItemsSource = null;
+        Btn("BulkManage").IsEnabled=false;
         Text("DefaultPack", "");
         Text("Heading", "本地模组库");
         Text("Summary", "");
@@ -823,6 +831,7 @@ partial class Manager
         Visible("LibraryStart", false); Visible("Actions", false); Visible("Manage", false);
         Visible("Creation", false);
         rows.Clear();  mods.ItemsSource = null;
+        Btn("BulkManage").IsEnabled=false;
         Text("Heading", name ?? "本地模组库");
         Text("Summary", "");
         scanKind = 0;
@@ -1419,7 +1428,7 @@ partial class Manager
         Get<Border>("PackPanel").ClearValue(FrameworkElement.MaxWidthProperty);
         Get<Border>("PackPanel").ClearValue(FrameworkElement.MaxHeightProperty);
         Text("ManageTitle", trash ? "回收站" : "管理「" + pack + "」");
-        Text("ManageHelp", trash ? "包含整合包、编辑前备份和模组旧版本。恢复模组时会同时恢复该版本的配置。" :
+        Text("ManageHelp", trash ? "已移除的模组会恢复到原目录。整合包备份可改名恢复，模组旧版本会连同配置一起还原。" :
             "勾选要保留或加入的模组。保存选择会备份旧包。复制和重命名请填写新名称。");
         foreach (string button in new[] { "Archive", "Rename", "Duplicate", "Apply", "Choices" }) Visible(button, !trash);
         Visible("BinView", trash);
@@ -1444,7 +1453,7 @@ partial class Manager
                 recover.Click += delegate {
                     if (entry.Backup != null)
                     {
-                        if (MessageBox.Show(Window,"恢复「"+title+"」及其配置？当前版本将保留在回收站。\n"+when+"\n"+key,
+                        if (MessageBox.Show(Window,"恢复「"+title+"」及其配置？"+(entry.Removed==null?"当前版本将保留在回收站。":"恢复到原目录，不覆盖同名文件。")+"\n"+when+"\n"+key,
                             "恢复模组",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)
                             Run(async () => {
                                 await Task.Run(() => entry.Apply(false));

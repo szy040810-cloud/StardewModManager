@@ -350,12 +350,13 @@ class PackStore
         }
     }
 
-    public string Revise(string name, string target, string[] ids)
+    public string Revise(string name, string target, string[] ids, string sourcePack=null)
     {
         bool replace = target == null;
         var existing = Inspect(name).Mods;
         var retained = new HashSet<string>(existing.Select(m => m.Id), Ids);
-        var selection = Resolve(existing.Concat(Library().Mods.Where(m => !retained.Contains(m.Id))), ids);
+        var available = sourcePack==null ? Library().Mods : Inspect(sourcePack).Mods;
+        var selection = Resolve(existing.Concat(available.Where(m => !retained.Contains(m.Id))), ids);
         var implicitRemoval = selection.Where(m => retained.Contains(m.Id) && !ids.Contains(m.Id, Ids)).ToList();
         if (implicitRemoval.Count > 0)
             throw new InvalidDataException("其他模组仍依赖 " + String.Join(", ", implicitRemoval.Select(m => m.Name)) + "，请保留这些前置或移除依赖它们的模组。");
@@ -373,6 +374,7 @@ class PackStore
                 string folder = Path.GetFileName(mod.Folder);
                 if (!retained.Contains(mod.Id))
                 {
+                    if (sourcePack!=null) folder=System.Text.RegularExpressions.Regex.Replace(folder,@"^\d{3,}-","");
                     int number = 1;
                     while (Directory.Exists(Path.Combine(output, number.ToString("D3") + "-" + folder))) number++;
                     folder = number.ToString("D3") + "-" + folder;

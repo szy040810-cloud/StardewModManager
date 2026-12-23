@@ -635,8 +635,127 @@ class DesktopTests
             Assert(downloaded==1 && ui.Get<Button>("ShareFinish").IsEnabled,"share premium fills missing");
             await Press("ShareClose");
             await Press("Account");
+            await BulkTests(list,game);
             await RealTranslationTest(list);
         }
+    }
+
+    static async Task BulkTests(ListBox list,string game)
+    {
+        string lib=Path.Combine(game,"Mods");
+        var store=new PackStore(lib,Path.Combine(root,"Modpacks"));
+        string labelPath=Path.Combine(root,"labels.json");
+        await Press("Library");
+        var core=list.Items.Cast<ModRow>().Single(m=>m.Mod.Id=="Sample.Core").Mod;
+        var selected=list.Items.Cast<ModRow>().Where(r=>r.Mod.Id=="Sample.More" || r.Mod.Id=="Sample.Update").Select(r=>r.Mod).ToArray();
+        Assert(selected.Length==2,"bulk sample targets");
+        var plan=Manager.PlanRemoval(lib,selected);
+        int moves=0;
+        try { Manager.MoveToBin(lib,plan,(a,b)=>{ if (++moves==2) throw new IOException("mock"); Directory.Move(a,b); }); }
+        catch(IOException) {}
+        Assert(moves==2 && selected.All(m=>Directory.Exists(m.Folder)) && store.Library().Removed.Count==0,"bulk failure rolls back earlier moves");
+        await Pencil(list,"Sample.Core");
+        await Press("RemoveMod");
+        Assert(ui.Get<TextBlock>("LabelError").Text.Contains("需要") && Directory.Exists(core.Folder),"bulk required dependency guard");
+        await Press("DismissLabels");
+        var tags=Manager.ReadLabels(labelPath)["Sample.Core"];
+        var query=ui.Get<TextBox>("Query");
+        query.Text="Sample.Core";
+        await Press("BulkManage");
+        var checks=ui.Get<StackPanel>("BulkItems");
+        Assert(checks.Children.Count==1,"bulk respects filtered rows");
+        await Press("BulkAll");
+        await Press("BulkTag");
+        ui.Get<ComboBox>("BulkTags").Text="批量测试，#批量测试、实用";
+        await Press("BulkConfirm");
+        var meta=Manager.ReadLabels(labelPath)["Sample.Core"];
+        Assert(tags[0]==meta[0] && tags.Skip(1).All(t=>meta.Contains(t)) && meta.Count(t=>t=="批量测试")==1 &&
+            meta.Contains("实用") && query.Text=="Sample.Core","bulk merges tags and preserves alias and filter");
+        query.Clear();
+        store.Create("批量目标",new[]{"Sample.Update"});
+        var config=store.ConfigPath("批量目标","Sample.Update");
+        File.WriteAllText(config,"{\"speed\":77}");
+        await Press("BulkManage");
+        await Press("BulkNone");
+        Assert(!ui.Get<Button>("BulkAdd").IsEnabled,"bulk actions disabled for empty choice");
+        foreach (CheckBox b in checks.Children)
+            b.IsChecked=new[]{"Sample.Farm","Sample.Update","Sample.More"}.Contains(((LocalMod)b.Tag).Id);
+        await Press("BulkTag");
+        ui.Get<ComboBox>("BulkTags").Text="多选测试";
+        await Press("BulkConfirm");
+        var applied=Manager.ReadLabels(labelPath);
+        Assert(selected.All(m=>applied[m.Id].Contains("多选测试")) && applied["Sample.Farm"].Contains("多选测试") &&
+            !applied["Sample.Core"].Contains("多选测试"),"bulk tags only on selected mods");
+        await Press("BulkManage");
+        foreach (CheckBox b in checks.Children)
+            b.IsChecked=new[]{"Sample.Farm","Sample.Update","Sample.More"}.Contains(((LocalMod)b.Tag).Id);
+        Snapshot("bulk-list");
+        await Press("BulkAdd");
+        ui.Get<ComboBox>("BulkDestination").SelectedItem="批量目标";
+        await Press("BulkConfirm");
+        Assert(store.Inspect("批量目标").Mods.Count==4 && File.ReadAllText(config).Contains("77"),"bulk add dependencies and preserve config");
+        await Press("BulkManage");
+        foreach (CheckBox b in checks.Children) b.IsChecked=selected.Any(m=>m.Id==((LocalMod)b.Tag).Id);
+        await Press("BulkDelete");
+        await Press("BulkCancel");
+        Assert(checks.Children.Cast<CheckBox>().Count(b=>b.IsChecked==true)==2 && selected.All(m=>Directory.Exists(m.Folder)),"bulk back keeps selection without deletion");
+        await Press("BulkDelete");
+        await Press("BulkConfirm");
+        Assert(selected.All(m=>!Directory.Exists(m.Folder)) && store.Inspect("批量目标").Mods.Count==4,"bulk library removal keeps pack intact");
+        var deleted=Manager.ModBackups(lib,"本地库").Where(e=>e.Removed!=null).ToArray();
+        Assert(deleted.Length==2 && deleted.All(e=>e.Time!=DateTime.MinValue) && store.Library().Skipped.All(s=>!s.Contains(".smm-removed-")),"bulk deleted entries with time");
+        await Press("Trash");
+        Assert(ui.Get<StackPanel>("BinRows").Children.OfType<DockPanel>().Count(p=>deleted.Any(d=>d.Key==(string)p.Tag))==2,"bulk trash rows");
+        await Press("Back");
+        foreach (var e in deleted) e.Apply(false);
+        Assert(selected.All(m=>Manager.ResolveFolder(m)==m.Folder),"bulk restore to exact original paths");
+        await Press("Library");
+        await Pencil(list,"Sample.More");
+        Snapshot("single-remove");
+        await Press("RemoveMod");
+        await Press("BulkCancel");
+        Assert(ui.Get<Grid>("LabelLayer").IsVisible,"bulk single cancel returns to editor");
+        await Press("RemoveMod");
+        await Press("BulkConfirm");
+        var entry=Manager.ModBackups(lib,"本地库").Single(e=>e.Removed!=null);
+        string path=selected.Single(m=>m.Id=="Sample.More").Folder;
+        Directory.CreateDirectory(path);
+        bool blocked=false;
+        try { entry.Apply(false); } catch(IOException) { blocked=true; }
+        Assert(blocked && Directory.Exists(entry.Key),"bulk restore refuses occupied directory");
+        Directory.Delete(path,false);
+        entry.Apply(false);
+        store.Create("另一个目标",new[]{"Sample.Core"});
+        await Press("Library");
+        ui.Get<ListBox>("Packs").SelectedItem="批量目标";
+        await WaitReady();
+        for(int pass=0;pass<2;pass++)
+        {
+            var count=store.Trash().Length;
+            await Press("BulkManage");
+            await Press("BulkAll");
+            await Press("BulkAdd");
+            ui.Get<ComboBox>("BulkDestination").SelectedItem="另一个目标";
+            await Press("BulkConfirm");
+            Assert(store.Inspect("另一个目标").Mods.Count==4 && File.ReadAllText(store.ConfigPath("另一个目标","Sample.Update")).Contains("77")
+                && store.Trash().Length==count+(pass==0?1:0),"bulk cross-pack copy and repeat "+pass);
+        }
+        await Press("BulkManage");
+        await Press("BulkAll");
+        await Press("BulkDelete");
+        Assert(ui.Get<TextBlock>("BulkWarning").Text.Contains("至少保留"),"bulk pack cannot be emptied");
+        await Press("BulkCancel");
+        await Pencil(list,"Sample.More");
+        await Press("RemoveMod");
+        await Press("BulkConfirm");
+        Assert(store.Inspect("批量目标").Mods.Count==3 && Directory.Exists(path) && store.Trash().Any(n=>n.EndsWith("批量目标")),"bulk pack removal backs up only pack");
+        await Press("Library");
+        var more=selected.Single(m=>m.Id=="Sample.More");
+        Manager.MoveToBin(lib,Manager.PlanRemoval(lib,new[]{more}));
+        var bin=Manager.ModBackups(lib,"本地库").Single(e=>e.Removed!=null);
+        bin.Apply(true);
+        Assert(!Directory.Exists(bin.Key) && !Directory.Exists(path) && File.Exists(config) &&
+            store.Inspect("另一个目标").Mods.Count==4,"bulk purge scoped to removed local item");
     }
 
     // Opt-in, isolated end-to-end check using only locally supplied archives.
@@ -670,6 +789,14 @@ class DesktopTests
                 "SVE original Chinese installed "+target.Mod.Id+" "+Manager.CheckCoverage(target.Mod,part.Data));
         }
         Assert(!File.Exists(ZhPath(installed.Single(r=>r.Mod.Id=="FlashShifter.SVE-FTM").Mod)),"SVE FTM unchanged");
+        var mod=installed[0].Mod;
+        string library=Directory.GetParent(Path.GetDirectoryName(mod.Folder)).FullName;
+        var plan=Manager.PlanRemoval(library,new[]{mod});
+        Assert(plan.Mods.Length==3 && plan.Folders.Length==1,"SVE grouped removal preview");
+        Manager.MoveToBin(library,plan);
+        var entry=Manager.ModBackups(library,"test").Single(e=>e.Removed!=null);
+        entry.Apply(false);
+        Assert(installed.All(r=>Manager.ResolveFolder(r.Mod)==r.Mod.Folder) && installed.Count(r=>Manager.ZhStatus(r.Mod)=="已汉化")==2,"SVE group restore with Chinese intact");
     }
 
     static void GeneralArchiveTests(string dir)

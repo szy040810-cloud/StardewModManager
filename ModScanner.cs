@@ -90,6 +90,7 @@ class ModScanner
         return result.ToString();
     }
 
+    public readonly List<string> Removed = new List<string>();
     public readonly List<string> BundleBackups = new List<string>();
     public readonly List<LocalMod> Backups = new List<LocalMod>();
 
@@ -130,6 +131,12 @@ class ModScanner
                 { report.Skipped.Add(dir.FullName); continue; }
                 foreach (var child in dir.GetDirectories())
                 {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(child.Name, @"^\.smm-removed-[0-9]{18}-[a-f0-9]{32}$") &&
+                        (child.Attributes & FileAttributes.ReparsePoint)==0)
+                    {
+                        report.Removed.Add(child.FullName);
+                        continue;
+                    }
                     if (System.Text.RegularExpressions.Regex.IsMatch(child.Name, @"^\.smm-backup-(?:[0-9]{18}-)?[a-f0-9]{32}$") &&
                         (child.Attributes & FileAttributes.ReparsePoint) == 0)
                     {
