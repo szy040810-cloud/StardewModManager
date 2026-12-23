@@ -1,12 +1,20 @@
 ﻿# StardewModManager 星露谷模组管理器
 
-[下载 Windows 便携版 v0.2](https://github.com/szy040810-cloud/StardewModManager/releases/download/v0.2/StardewModManager-v0.2-Windows.zip) · [N 网认证教程](#nexus) · [创建整合包](#packs) · [分享与导入](#share) · [更新模组](#updates)
+[下载 Windows 便携版 v0.2.1](https://github.com/szy040810-cloud/StardewModManager/releases/download/v0.2.1/StardewModManager-v0.2.1-Windows.zip) · [N 网认证教程](#nexus) · [创建整合包](#packs) · [分享与导入](#share) · [更新模组](#updates)
 
 想在同一台电脑上切换「休闲」和「联机」两套模组？你可以为它们分别保存模组和配置，启动时选择要用的整合包。**本地管理和启动游戏无需登录 N 网。** 如果想从 Nexus Mods 查询新版或下载文件，请先完成下面的认证。
 
+## v0.2.1 更新内容
+
+- 现在可直接导入 SVE 等多组件 ZIP，也可一次导入同一 ZIP 中的多个独立模组。满足版本要求的随包前置可以复用。
+- 更新时按组件 ID 保留原目录和各自的配置。选中模组后点「打开文件夹」可核对位置，旧版可从回收站整组恢复。
+- 管理器启动时自动检查新版。出现异常时可点「反馈错误」，在 GitHub 表单中补充信息并自行提交。
+
+从 v0.2 升级时，先关闭管理器，再用压缩包中的 EXE 替换旧文件。已有整合包无需重新导入。[查看完整更新说明与已知限制](https://github.com/szy040810-cloud/StardewModManager/releases/tag/v0.2.1)
+
 ## 第一次打开
 
-1. 解压下载的 ZIP，双击 `StardewModManager.exe`。从 [Releases](https://github.com/szy040810-cloud/StardewModManager/releases/tag/v0.2) 下载时，选择文件名以 `Windows.zip` 结尾的附件。
+1. 解压下载的 ZIP，双击 `StardewModManager.exe`。从 [Releases](https://github.com/szy040810-cloud/StardewModManager/releases/tag/v0.2.1) 下载时，选择文件名以 `Windows.zip` 结尾的附件。
 2. 看窗口顶部的游戏和 SMAPI 版本。找不到游戏时，手动选择包含 `Stardew Valley.exe` 的游戏目录。需要加载模组时，请先安装 [SMAPI](https://smapi.io/)，再点「重新检测」。
 3. 打开「本地模组库」。点「导入模组」选择一个或多个 ZIP，支持单模组、多组件以及多个独立模组混装的 ZIP。管理器按清单里的必需依赖、内容包宿主和共同更新来源分组。独立模组可分别更新。已安装且符合版本要求的随包前置可复用，重名 ID 的冲突组会跳过。遇到同一 ZIP 内多个版本使用相同 ID，请先选定其中一个版本。单个导入后可直接编辑备注和标签，批量导入会跳过重复项。新模组在本次运行中置顶并标「新」。
 

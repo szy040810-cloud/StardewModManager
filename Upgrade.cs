@@ -29,7 +29,7 @@ partial class Manager
         var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(uri);
         req.AllowAutoRedirect = false;
         req.Timeout = req.ReadWriteTimeout = 30000;
-        req.UserAgent = "StardewModManager/0.2";
+        req.UserAgent = "StardewModManager/" + DisplayAppVersion.Substring(1);
         string tmp = Path.GetTempFileName();
         try
         {

@@ -10,8 +10,8 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyFileVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.2.1.0")]
+[assembly: AssemblyFileVersion("0.2.1.0")]
 
 class Desktop
 {
@@ -914,7 +914,7 @@ partial class Manager
         {
             System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
             var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
-            req.UserAgent = "StardewModManager/0.2";
+            req.UserAgent = "StardewModManager/" + DisplayAppVersion.Substring(1);
             req.Accept = "application/json";
             req.AllowAutoRedirect = false;
             req.Timeout = req.ReadWriteTimeout = 10000;
@@ -922,7 +922,7 @@ partial class Manager
             {
                 req.Headers["apikey"] = key;
                 req.Headers["Application-Name"] = "StardewModManager";
-                req.Headers["Application-Version"] = "0.2";
+                req.Headers["Application-Version"] = DisplayAppVersion.Substring(1);
             }
             using (var res = (System.Net.HttpWebResponse)req.GetResponse())
             using (var reader = new StreamReader(res.GetResponseStream()))
