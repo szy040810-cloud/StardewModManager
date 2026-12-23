@@ -399,10 +399,13 @@ partial class Manager
             (filter.SelectedIndex == 1 ? r.Label[1] == "" : r.Label.Skip(1).Any(v => "· " + v == group))) &&
             (r.Title + " " + r.Mod.Name + " " + r.Mod.Author + " " + r.Mod.Id).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         mods.ItemsSource = shown;
-        Btn("BulkManage").IsEnabled = Btn("Edit").IsEnabled = shown.Count > 0;
+        Btn("BulkManage").IsEnabled = Btn("Edit").IsEnabled = Btn("Upgrade").IsEnabled = shown.Count > 0;
+        bool emptyPack = pack != null && rows.Count == 0 && !diagnostic;
+        Visible("EmptyPack",emptyPack);
+        Visible("ModDetails",!emptyPack);
         if (shown.Count > 0) mods.SelectedItem = shown.Contains(selected) ? selected : shown[0];
         else Text("Details", "");
-        Text("Empty", diagnostic ? (Get<TextBox>("ScanIssues").Text.Length == 0 ? "没有匹配的记录" : "") : shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
+        Text("Empty", diagnostic ? (Get<TextBox>("ScanIssues").Text.Length == 0 ? "没有匹配的记录" : "") : shown.Count > 0 ? "" : rows.Count == 0 ? (emptyPack ? "" : "暂无模组") : "没有匹配的模组");
     }
 
     const string ProjectPage = "https://github.com/szy040810-cloud/StardewModManager";
@@ -683,6 +686,7 @@ partial class Manager
         };
         Btn("Accept").Click += delegate { if (accept != null) Run(accept); };
         Btn("Manage").Click += delegate { Run(() => Manage(false)); };
+        Btn("FillPack").Click += delegate { Run(() => emptyLibrary ? ShowMods(null) : Manage(false)); };
         Btn("Trash").Click += delegate { Run(() => Manage(true)); };
         Btn("Back").Click += delegate { CloseManager(); };
         WireLogin();
@@ -707,7 +711,7 @@ partial class Manager
     void ConfirmStart(string name, System.Collections.Generic.IEnumerable<string> details)
     {
         Dialog(name == null ? "启动原版游戏？" : "启动「" + name + "」？", name == null ? "直接启动 Stardew Valley，不加载 SMAPI 和模组。" : "仅运行来源可信的模组。此次启动不会更改默认包。\n\n" +
-                store.ModsPath(name) + "\n\n" + String.Join("\n", details),
+                store.ModsPath(name) + "\n\n" + String.Join("\n", details.DefaultIfEmpty("此包为空，将通过 SMAPI 启动，不加载包内模组。")),
                 "确认启动", async () => {
                     CloseDialog();
                     LastPid = 0;
@@ -793,6 +797,9 @@ partial class Manager
         Get<CheckBox>("Unassigned").IsChecked = false;
         game = selected;
         store = null;
+        pack = null;
+        Visible("EmptyPack",false);
+        Visible("ModDetails",true);
         Visible("ImportMods", false);
         updating = true;
         packs.ItemsSource = null;
@@ -823,6 +830,8 @@ partial class Manager
         Get<TextBox>("PackName").Clear();
         await ShowMods(null);
     }
+
+    bool emptyLibrary;
 
     async Task ShowMods(string name)
     {
@@ -858,14 +867,21 @@ partial class Manager
         rows = scan.Mods.OrderBy(m => recentFolders.Contains(m.Folder) ? recentFolders.IndexOf(m.Folder) : Int32.MaxValue)
             .Select(m => new ModRow { Mod = m, Chinese = translations[m], SameName = modNames[m.Name].Count()>1, IsNew = recentFolders.Contains(m.Folder),
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
-        Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
+        bool emptyPack = !library && rows.Count == 0;
+        if (emptyPack)
+        {
+            emptyLibrary = await Task.Run(() => store.Library().Mods.Count == 0);
+            Text("EmptyPackHint",emptyLibrary ? "先到本地模组库导入模组，再添加到此包。" : "从本地模组库选择，必需前置会自动加入。");
+            Btn("FillPack").Content = emptyLibrary ? "前往本地模组库" : "添加模组";
+        }
         await UpdateMembershipFilter();
         RefreshLabels();
         Visible("Creation", false);
         Visible("LibraryStart", library); Visible("Actions", !library); Visible("Manage", !library);
-        Btn("Create").IsEnabled = scan.Mods.Count > 0;
+        Btn("Create").IsEnabled = library;
+        Btn("Batch").IsEnabled = !emptyPack;
         Btn("Launch").IsEnabled = game.ApiMissing.Length == 0;
-        Text("Status", library ? "勾选模组后创建独立副本，必需前置会自动加入。" :
+        Text("Status", library ? "输入名称可创建空包，勾选模组时会自动加入必需前置。" :
             game.ApiMissing.Length > 0 ? "SMAPI 不完整，请查看检测详情。" : "启动此包不会更改默认选择。");
     }
 
@@ -1292,11 +1308,11 @@ partial class Manager
     {
         string name = Get<TextBox>("PackName").Text.Trim();
         var ids = rows.Where(m => m.Chosen).Select(m => m.Mod.Id).ToArray();
-        Text("Status", "正在复制模组和必需依赖…");
+        Text("Status", ids.Length == 0 ? "正在创建空整合包…" : "正在复制模组和必需依赖…");
         await Task.Run(() => store.Create(name, ids));
         Get<TextBox>("PackName").Clear();
         await ShowMods(name);
-        Text("Status", "已创建「" + name + "」，请核对模组列表。");
+        Text("Status", ids.Length == 0 ? "已创建空整合包「" + name + "」，可稍后添加模组。" : "已创建「" + name + "」，请核对模组列表。");
     }
 
     void CloseManager()

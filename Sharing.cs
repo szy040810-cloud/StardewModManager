@@ -47,7 +47,7 @@ partial class Manager
             return new ShareItem { Name=m.Name, Id=m.Id, Version=m.Version, Nexus=key == null ? "" : key.Substring(6),
                 Alias=meta[0], Tags=meta.Skip(1).Where(v=>v!="").ToArray() };
         }).ToArray() };
-        return EncodeData(data);
+        return data.Mods.Length == 0 ? null : EncodeData(data);
     }
 
     internal static string EncodeData(ShareData data)
@@ -104,6 +104,11 @@ partial class Manager
     {
         bool exporting = name != null;
         string code = exporting ? EncodePack(name) : "";
+        if (code == null)
+        {
+            Dialog("暂时无法分享","「"+name+"」还是空包。请先添加模组，再生成分享码。",null,null);
+            return;
+        }
         pendingPack = null;
         addedShared=false;
         shareErrors.Clear();

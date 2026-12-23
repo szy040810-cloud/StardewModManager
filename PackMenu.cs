@@ -24,14 +24,13 @@ class PackMenu
         if (name == "") return;
         var library = store.Library();
         foreach (var error in library.Errors) Console.WriteLine(error);
-        if (library.Mods.Count == 0) { Console.WriteLine("没有可选模组"); return; }
+        if (library.Mods.Count == 0) Console.WriteLine("本地库暂无模组，可先创建空整合包。");
         for (int i = 0; i < library.Mods.Count; i++)
         {
             var m = library.Mods[i];
             Console.WriteLine("[{0}] {1}  {2}  {3}", i + 1, m.Name, m.Version, m.Id);
         }
-        var selection = Read("输入模组编号，以空格或逗号分隔，自动加入必需前置，留空取消");
-        if (selection == "") return;
+        var selection = Read("输入模组编号，以空格或逗号分隔，自动加入必需前置，直接回车创建空整合包");
         var ids = selection.Split(new[] { ' ', ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(s => library.Mods[Index(s, library.Mods.Count)].Id).ToArray();
         store.Create(name, ids);

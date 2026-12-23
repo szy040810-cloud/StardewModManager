@@ -99,7 +99,6 @@ class PackStore
             result.Add(matches[0]);
             foreach (var dep in matches[0].Dependencies.Where(d => d.Required)) pending.Enqueue(dep.Id);
         }
-        if (result.Count == 0) throw new InvalidDataException("请至少选择一个模组");
         return result;
     }
 
@@ -132,7 +131,6 @@ class PackStore
         var scan = ModScanner.Scan(path);
         var problems = scan.Errors.Concat(scan.Duplicates).Concat(scan.Missing).ToArray();
         if (problems.Length != 0) throw new InvalidDataException(String.Join("\n", problems));
-        if (scan.Mods.Count == 0) throw new InvalidDataException("整合包为空");
         return scan;
     }
 
@@ -158,11 +156,13 @@ class PackStore
         RejectLink(root);
         if (Directory.Exists(destination) || File.Exists(destination))
             throw new IOException("整合包已存在，请换一个名称");
-        var selection = Resolve(Library().Mods, ids);
+        var requested = ids.ToArray();
+        var selection = requested.Length == 0 ? new List<LocalMod>() : Resolve(Library().Mods, requested);
         var stage = Path.Combine(root, ".create-" + Guid.NewGuid().ToString("N"));
         var output = Path.Combine(stage, "Mods");
         try
         {
+            Directory.CreateDirectory(output);
             int number = 0;
             foreach (var mod in selection)
             {
@@ -357,6 +357,8 @@ class PackStore
         var retained = new HashSet<string>(existing.Select(m => m.Id), Ids);
         var available = sourcePack==null ? Library().Mods : Inspect(sourcePack).Mods;
         var selection = Resolve(existing.Concat(available.Where(m => !retained.Contains(m.Id))), ids);
+        if (existing.Count > 0 && selection.Count == 0)
+            throw new InvalidDataException("已有模组的整合包至少保留一个模组。");
         var implicitRemoval = selection.Where(m => retained.Contains(m.Id) && !ids.Contains(m.Id, Ids)).ToList();
         if (implicitRemoval.Count > 0)
             throw new InvalidDataException("其他模组仍依赖 " + String.Join(", ", implicitRemoval.Select(m => m.Name)) + "，请保留这些前置或移除依赖它们的模组。");

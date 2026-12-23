@@ -61,7 +61,22 @@ partial class Tests
         Reject<ArgumentException>(() => store.Create(@"..\escape", new[] { "Fun" }), "path traversal");
         Reject<InvalidDataException>(() => store.Create("缺失", new[] { "Broken" }), "missing dependency");
         Reject<InvalidDataException>(() => store.Create("重复", new[] { "Dupe" }), "ambiguous dependency");
-        Reject<InvalidDataException>(() => store.Create("空", new string[0]), "empty selection");
+        var emptyStorage=Path.Combine(temp,"empty-store");
+        var empty=new PackStore(library,emptyStorage);
+        empty.Create("预留",new string[0]);
+        Assert(Directory.Exists(empty.ModsPath("预留")) && empty.Inspect("预留").Mods.Count==0 &&
+            File.ReadAllText(Path.Combine(Path.GetDirectoryName(empty.ModsPath("预留")),"selection.json"))=="[]","empty pack persists explicit roster");
+        empty=new PackStore(library,emptyStorage);
+        empty.Rename("预留","空包");
+        empty.Revise("空包","副本",new string[0]);
+        empty.Switch("空包");
+        Assert(empty.Current()=="空包" && empty.Inspect("副本").Mods.Count==0,"empty pack rename copy switch");
+        empty.SetMembership("Coop",new System.Collections.Generic.Dictionary<string,bool>{{"空包",true}});
+        Assert(empty.Inspect("空包").Mods.Count==2,"empty pack membership adds required mods");
+        Reject<InvalidDataException>(()=>empty.Revise("空包",null,new string[0]),"empty selection cannot clear existing pack");
+        empty.Create("校验",new[]{"Base"});
+        Directory.Move(empty.Inspect("校验").Mods.Single().Folder,Path.Combine(temp,"missing-only-mod"));
+        Reject<InvalidDataException>(()=>empty.Inspect("校验"),"empty folder with nonempty roster is damaged");
         Assert(store.Names().Length == 2 && File.ReadAllText(a) == "{\"speed\":1}", "failed writes preserved packs");
         Assert(new PackStore(Path.Combine(temp, "Other", "Mods"), storage).Names().Length == 0, "game scopes");
 

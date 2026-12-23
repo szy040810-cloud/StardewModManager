@@ -636,8 +636,63 @@ class DesktopTests
             await Press("ShareClose");
             await Press("Account");
             await BulkTests(list,game);
+            await EmptyPackTests(list,game);
             await RealTranslationTest(list);
         }
+    }
+
+    static async Task EmptyPackTests(ListBox list,string game)
+    {
+        var store=new PackStore(Path.Combine(game,"Mods"),Path.Combine(root,"Modpacks"));
+        var sidebar=ui.Get<ListBox>("Packs");
+        string previous=store.Current();
+        await Press("Library");
+        await Press("NewPack");
+        ui.Get<TextBox>("PackName").Text="待添加";
+        await Press("Create");
+        Assert(list.Items.Count==0 && ui.Get<Button>("FillPack").IsVisible &&
+            !ui.Get<Button>("Upgrade").IsEnabled && !ui.Get<Button>("Edit").IsEnabled &&
+            (string)sidebar.SelectedItem=="待添加" && store.Current()==previous,"empty pack creation without changing default");
+        Snapshot("empty-pack");
+        await Press("Library");
+        sidebar.SelectedItem="待添加";
+        await WaitReady();
+        Assert(ui.Get<StackPanel>("EmptyPack").IsVisible && ui.EncodePack("待添加")==null,"empty pack reopens and has no share code");
+        await Press("Launch");
+        Assert(ui.Get<TextBox>("Editor").Text.Contains("此包为空"),"empty pack launch notice");
+        await Press("Accept");
+        Assert(File.ReadAllLines(Path.Combine(game,"received.txt"))[2]==store.ModsPath("待添加"),"empty pack passes own directory to fake SMAPI");
+        await Press("FillPack");
+        var choices=ui.Get<ListBox>("Choices").Items.Cast<CheckBox>();
+        choices.Single(c=>(string)c.Tag=="Sample.Farm").IsChecked=true;
+        await Press("Apply");
+        Assert(list.Items.Count==2 && store.Inspect("待添加").Mods.Any(m=>m.Id=="Sample.Core") &&
+            !ui.Get<StackPanel>("EmptyPack").IsVisible && ui.Get<Button>("Edit").IsEnabled &&
+            ui.EncodePack("待添加").StartsWith("SMM1-"),"empty pack filled from manager with required dependency");
+        await Press("NewPack");
+        ui.Get<TextBox>("PackName").Text="稍后批量添加";
+        await Press("Create");
+        await Press("Library");
+        await Press("BulkManage");
+        await Press("BulkNone");
+        ui.Get<StackPanel>("BulkItems").Children.Cast<CheckBox>().Single(c=>((LocalMod)c.Tag).Id=="Sample.Fishing").IsChecked=true;
+        await Press("BulkAdd");
+        ui.Get<ComboBox>("BulkDestination").SelectedItem="稍后批量添加";
+        await Press("BulkConfirm");
+        Assert(store.Inspect("稍后批量添加").Mods.Count==2,"empty pack accepts batch additions");
+        string blank=Path.Combine(root,"BlankGame");
+        Mock(blank);
+        Directory.Move(Path.Combine(blank,"Mods"),Path.Combine(blank,"Unused"));
+        Directory.CreateDirectory(Path.Combine(blank,"Mods"));
+        await ui.Manual(blank);
+        await Press("NewPack");
+        ui.Get<TextBox>("PackName").Text="从零开始";
+        await Press("Create");
+        Assert(ui.Get<StackPanel>("EmptyPack").IsVisible && (string)ui.Get<Button>("FillPack").Content=="前往本地模组库",
+            "empty library allows empty creation");
+        await Press("FillPack");
+        Assert(ui.Get<Button>("ImportMods").IsVisible && !ui.Get<StackPanel>("EmptyPack").IsVisible,"empty library import link");
+        await ui.Manual(game);
     }
 
     static async Task BulkTests(ListBox list,string game)
