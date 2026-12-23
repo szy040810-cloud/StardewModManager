@@ -261,6 +261,8 @@ class DesktopTests
             Assert(rejected && ModScanner.Scan(old).Mods.Single().Version=="1.0.0" &&
                 File.ReadAllText(Path.Combine(old,"config.json"))=="custom","missing DLL preserves original");
             File.WriteAllText(Path.Combine(fresh,"Demo.dll"),"mock");
+            Directory.CreateDirectory(Path.Combine(fresh,"i18n"));
+            File.WriteAllText(Path.Combine(fresh,"i18n","zh.json"),"{\"key\":\"新版自带中文\"}");
             zip=Path.Combine(sandbox,"complete.zip");
             System.IO.Compression.ZipFile.CreateFromDirectory(fresh,zip,System.IO.Compression.CompressionLevel.Fastest,true);
             Assert(Manager.InstallZip(beforeUpgrade,zip,v=>false)==null && Directory.Exists(old),"cancel upgrade");
@@ -268,8 +270,13 @@ class DesktopTests
             try { Manager.InstallZip(beforeUpgrade,zip,v=>true,(a,b)=>{ throw new IOException("locked"); }); }
             catch (IOException) { rolledBack=File.Exists(Path.Combine(old,"config.json")); }
             Assert(rolledBack,"restore after failed replacement");
+            Manager.ApplyTranslations(new[]{Patch(beforeUpgrade,"测试")});
             string saved=Manager.InstallZip(beforeUpgrade,zip,v=>true);
+            var nextMod=ModScanner.Scan(old).Mods.Single();
+            Assert(Manager.ZhStatus(nextMod)=="汉化待核对" && File.ReadAllText(ZhPath(nextMod)).Contains("测试"),"zh single mod upgrade");
             Assert(ModScanner.Scan(old).Mods.Single().Version=="2.0.0" && File.ReadAllText(Path.Combine(old,"config.json"))=="custom" && ModScanner.Scan(saved).Mods.Single().Version=="1.0.0","upgrade backup config");
+            Manager.ApplyTranslations(new[]{Patch(nextMod,"测试")},true);
+            Assert(File.ReadAllText(ZhPath(nextMod)).Contains("新版自带中文"),"zh uninstall restores new native translation");
             string legacyPath = Path.Combine(sandbox,".smm-backup-"+Guid.NewGuid().ToString("N"));
             Directory.Move(saved,legacyPath);
             Directory.Move(fresh,Path.Combine(sandbox,".fixture"));
@@ -535,6 +542,7 @@ class DesktopTests
         if (!live)
         {
             await Press("Library");
+            await ZhUiTests(list);
             string sourceZip = Path.Combine(root,"upgrade-test","complete.zip");
             await ui.ImportArchives(new[] { sourceZip });
             Assert(((ModRow)list.Items[0]).IsNew && ui.Get<System.Windows.Controls.Grid>("LabelLayer").IsVisible, "single import opens editor");
@@ -711,6 +719,95 @@ class DesktopTests
         Assert(conflict && known.Count==5,"generic duplicate variants blocked");
     }
 
+    static string ZhZip(string dir,params string[] files)
+    {
+        string path=Path.Combine(dir,Guid.NewGuid().ToString("N")+".zip");
+        using (var z=System.IO.Compression.ZipFile.Open(path,System.IO.Compression.ZipArchiveMode.Create))
+        {
+            for(int i=0;i<files.Length;i+=2)
+                using(var writer=new StreamWriter(z.CreateEntry(files[i]).Open())) writer.Write(files[i+1]);
+        }
+        return path;
+    }
+
+    static Manager.Translation Patch(LocalMod target,string text)
+    {
+        return new Manager.Translation { Target=target,Data=System.Text.Encoding.UTF8.GetBytes("{\"key\":\""+text+"\"}") };
+    }
+
+    static string ZhPath(LocalMod m) { return Path.Combine(m.Folder,"i18n","zh.json"); }
+
+    static async Task ZhUiTests(ListBox list)
+    {
+        var core=list.Items.Cast<ModRow>().Single(r=>r.Mod.Id=="Sample.Core");
+        string zip=ZhZip(root,"patch/Sample.Core/i18n/zh.json","{//说明\n\"a\":\"你好\",}","patch/Sample.Core/no.dll","ignore");
+        string zh=ZhPath(core.Mod);
+        await ui.ImportArchives(new[]{zip});
+        var selectors=ui.Get<StackPanel>("ZhRows");
+        Assert(ui.Get<Grid>("ZhLayer").IsVisible && Child<ComboBox>(selectors).SelectedIndex>0 &&
+            !File.Exists(zh),"zh import preview matches folder");
+        Snapshot("translation");
+        await Press("ZhClose");
+        Assert(!File.Exists(zh),"zh cancellation");
+        await ui.ImportArchives(new[]{zip});
+        await Press("ZhApply");
+        Assert(core.Chinese=="已汉化" && File.ReadAllText(zh).Contains("你好") &&
+            !File.Exists(Path.Combine(core.Mod.Folder,"no.dll")),"zh install ignores unrelated files");
+        list.SelectedItem=core;
+        await Press("ZhManage");
+        await Press("ZhRemove");
+        Assert(!File.Exists(zh) && core.Chinese=="","zh uninstall via UI");
+        await ui.ImportArchives(new[]{ZhZip(root,"i18n/zh.json","{\"a\":\"手动\"}")});
+        var select=Child<ComboBox>(selectors);
+        Assert(select.SelectedIndex==0 && !ui.Get<Button>("ZhApply").IsEnabled,"zh no silent fallback");
+        select.SelectedIndex=1;
+        await Press("ZhApply");
+        Assert(core.Chinese=="已汉化" && File.ReadAllText(zh).Contains("手动"),"zh explicit mapping");
+        list.SelectedItem=core;
+        await Press("ZhManage");
+        await Press("ZhRemove");
+    }
+
+    static void ZhTests(string dir,LocalMod[] targets)
+    {
+        var a=targets[0];
+        var b=targets[1];
+        foreach (var bad in new[]{new[]{"../i18n/zh.json","{}"},new[]{"i18n/zh.json","invalid"},
+            new[]{"i18n/zh.json","{\"k\":\"1\"}","i18n/ZH.json","{\"k\":\"2\"}"}})
+        {
+            bool refused=false;
+            try { Manager.ReadTranslations(ZhZip(dir,bad)); } catch(InvalidDataException) { refused=true; }
+            Assert(refused,"zh rejects malformed or duplicate archive");
+        }
+        Assert(Manager.ReadTranslations(ZhZip(dir,"m/manifest.json","{}","m/i18n/zh.json","{}")).Length==0,"zh manifest routed to mod validation");
+        Assert(Manager.MatchTranslation(new Manager.Translation{Folder="Demo"},targets)==null,"zh ambiguous name needs choice");
+        bool collision=false;
+        try { Manager.ApplyTranslations(new[]{Patch(a,"旧"),Patch(a,"新")}); } catch(IOException) { collision=true; }
+        Assert(collision && !File.Exists(ZhPath(a)),"zh duplicate target writes nothing");
+        Directory.CreateDirectory(Path.GetDirectoryName(ZhPath(b)));
+        File.WriteAllText(ZhPath(b),"{\"key\":\"原文\"}");
+        File.WriteAllText(Path.Combine(b.Folder,"i18n","default.json"),"{\"key\":\"hello\",\"missing\":\"new\"}");
+        Assert(Manager.CheckCoverage(b,Patch(b,"你好").Data).Contains("缺少 1 条"),"zh coverage flags missing keys");
+        var both=targets.Select(x=>Patch(x,x.Id)).ToArray();
+        using (File.Open(ZhPath(b),FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            bool failed=false;
+            try { Manager.ApplyTranslations(both); } catch(IOException) { failed=true; }
+            Assert(failed && !File.Exists(ZhPath(a)) && Manager.ZhStatus(a)=="","zh rollback on locked second file");
+        }
+        Manager.ApplyTranslations(both);
+        Manager.ApplyTranslations(new[]{Patch(b,"修订")});
+        Assert(File.ReadAllText(ZhPath(b)).Contains("修订"),"zh independent patch update");
+        File.WriteAllText(ZhPath(b),"manual edit");
+        bool modified=false;
+        try { Manager.ApplyTranslations(both,true); } catch(IOException) { modified=true; }
+        Assert(modified && File.Exists(ZhPath(a)) && File.ReadAllText(ZhPath(b))=="manual edit","zh protects manual changes");
+        File.WriteAllBytes(ZhPath(b),Patch(b,"修订").Data);
+        Manager.ApplyTranslations(both,true);
+        Assert(File.ReadAllText(ZhPath(b)).Contains("原文") && Manager.ZhStatus(b)=="有中文","zh restore original after two installs");
+        Manager.ApplyTranslations(both);
+    }
+
     static void MultiZipTests()
     {
         string dir=Directory.CreateDirectory(Path.Combine(root,"MultiTest")).FullName;
@@ -752,6 +849,7 @@ class DesktopTests
         catch (IOException) { rolled=true; }
         Assert(rolled && ModScanner.Scan(library).Mods.Count(m=>m.Version=="1.0")==2,"bundle replacement rollback");
         var before=ModScanner.Scan(library).Mods;
+        ZhTests(dir,before.ToArray());
         bool wrongPath=false;
         try
         {
@@ -765,7 +863,9 @@ class DesktopTests
         Manager.InstallZip(old,newer,v=>true);
         Assert(before.All(m=>Manager.ResolveFolder(m)==m.Folder),"folder binding follows ID despite renamed components");
         Assert(ModScanner.Scan(library).Mods.Count(m=>m.Version=="2.0")==2 && paths.All(path=>File.ReadAllText(Path.Combine(path,"config.json"))==path),"bundle upgrade preserves configs");
+        Assert(ModScanner.Scan(library).Mods.All(m=>Manager.ZhStatus(m)=="汉化待核对" && File.ReadAllText(ZhPath(m)).Contains(m.Id)),"zh follows renamed components by ID");
         Manager.ModBackups(library,"mock").Single().Apply(false);
+        Assert(ModScanner.Scan(library).Mods.All(m=>Manager.ZhStatus(m)=="已汉化"),"zh bundle restore with matching version");
         Assert(ModScanner.Scan(library).Mods.Count(m=>m.Version=="1.0")==2,"bundle restore");
         Assert(before.All(m=>Manager.ResolveFolder(m)==m.Folder),"folder binding after restore");
         GeneralArchiveTests(dir);
@@ -774,6 +874,19 @@ class DesktopTests
         var added=Manager.AddArchive(library,sve,ids);
         var report=ModScanner.Scan(library);
         Assert(added.Length==3 && report.Mods.Count(m=>m.Id.StartsWith("FlashShifter.") && m.Version=="1.15.11")==3 && report.Errors.Count==0,"SVE 1.15.11 original ZIP");
+        var translations=Manager.ReadTranslations(ZhZip(dir,
+            "Stardew Valley Expanded/[CP] Stardew Valley Expanded/i18n/zh.json","{\"Config.SeasonalEdits.name\":\"季节变化\"}",
+            "Stardew Valley Expanded/Stardew Valley Expanded Code/i18n/zh.json","{\"installationchecker.installation.incorrect\":\"安装有误\"}"));
+        foreach (var t in translations) t.Target=Manager.MatchTranslation(t,report.Mods);
+        Assert(translations.Length==2 && translations.All(t=>t.Target!=null && t.Target.Id.StartsWith("FlashShifter.")) &&
+            translations[0].Target!=translations[1].Target,"SVE mock Chinese matches CP and code");
+        foreach (var part in translations)
+        {
+            var coverage=Manager.CheckCoverage(part.Target,part.Data);
+            Assert(coverage.StartsWith("匹配原文 1 / "),"SVE coverage "+coverage);
+        }
+        Manager.ApplyTranslations(translations);
+        Assert(translations.All(t=>Manager.ZhStatus(t.Target)=="已汉化"),"SVE mock patch applied");
         foreach (var host in new[]{"Pathoschild.ContentPatcher","Esca.FarmTypeManager"})
         {
             string folder=Directory.CreateDirectory(Path.Combine(library,host)).FullName;
@@ -783,6 +896,8 @@ class DesktopTests
         packs.Create("SVE",new[]{"FlashShifter.StardewValleyExpandedCP"});
         var check=packs.Inspect("SVE");
         Assert(check.Mods.Count==5 && check.Missing.Count==0,"SVE transitive dependencies");
+        Manager.ApplyTranslations(translations,true);
+        Assert(check.Mods.Count(m=>Manager.ZhStatus(m)=="已汉化")==2 && translations.All(t=>!File.Exists(ZhPath(t.Target))),"SVE pack translation isolation");
         Directory.Delete(PackStore.LongPath(dir),true);
     }
 

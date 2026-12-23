@@ -82,7 +82,8 @@ partial class Manager
                 }
             }
         }
-        if (Directory.GetFiles(PackStore.LongPath(stage),BundleMarker,SearchOption.AllDirectories).Length != 0)
+        if (Directory.GetFiles(PackStore.LongPath(stage),BundleMarker,SearchOption.AllDirectories).Length != 0 ||
+            Directory.GetFiles(PackStore.LongPath(stage),ZhMarker,SearchOption.AllDirectories).Length != 0)
             throw new InvalidDataException("压缩包包含保留的管理器文件。");
         var scan = ModScanner.Scan(stage);
         if (scan.Errors.Count != 0) throw new InvalidDataException(scan.Errors[0]);
@@ -115,14 +116,14 @@ partial class Manager
     }
 
     readonly List<string> recentFolders = new List<string>();
-    string[] PickArchives(bool multiple)
+    string[] PickArchives(bool multiple,string title=null)
     {
         string state = Path.Combine(Path.GetDirectoryName(labelFile),"archive-directory.txt");
         string location = File.Exists(state) ? File.ReadAllText(state) : "";
         if (!Directory.Exists(location)) location = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads");
         var picker = new Microsoft.Win32.OpenFileDialog {
             Filter="模组 ZIP|*.zip", Multiselect=multiple, InitialDirectory=location,
-            Title=multiple ? "导入可信模组（可多选 ZIP）" : "选择可信来源的新版模组"
+            Title=title ?? (multiple ? "导入模组或汉化（可多选 ZIP）" : "选择可信来源的新版模组")
         };
         if (picker.ShowDialog(Window) != true) return new string[0];
         Directory.CreateDirectory(Path.GetDirectoryName(state));
@@ -135,6 +136,7 @@ partial class Manager
         if (paths.Length == 0 || pack != null || game == null) return;
         if (System.Diagnostics.Process.GetProcessesByName("StardewModdingAPI").Length > 0)
             throw new IOException("请先退出 SMAPI");
+        var patches = new List<Translation>();
         var added = new List<string>();
         var errors = new List<string>();
         string root = Path.Combine(game.Root,"Mods");
@@ -143,7 +145,12 @@ partial class Manager
             var ids = new HashSet<string>(ModScanner.Scan(root).Mods.Select(m => m.Id),StringComparer.OrdinalIgnoreCase);
             foreach (var file in paths)
             {
-                try { added.AddRange(AddArchive(root,file,ids,null,reason => errors.Add(Path.GetFileName(file)+" · "+reason))); }
+                try
+                {
+                    var zh=ReadTranslations(file);
+                    if (zh.Length>0) patches.AddRange(zh);
+                    else added.AddRange(AddArchive(root,file,ids,null,reason => errors.Add(Path.GetFileName(file)+" · "+reason)));
+                }
                 catch (Exception ex) { errors.Add(Path.GetFileName(file)+"  ·  "+ex.Message); }
             }
         });
@@ -161,6 +168,15 @@ partial class Manager
                 await OpenLabels();
         }
         string status = "已导入 " + added.Count + " 个模组";
+        if (patches.Count>0)
+        {
+            if (rows.Count==0) errors.Add("请先安装模组本体，再导入汉化。");
+            else
+            {
+                ShowZh(patches.ToArray(),null,(added.Count>0?status+"。":"")+String.Join("\n",errors));
+                return;
+            }
+        }
         if (errors.Count > 0) Dialog(status + "，跳过 " + errors.Count + " 个",String.Join("\n",errors),null,null);
         Text("Status",status);
     }
@@ -224,7 +240,9 @@ partial class Manager
                 MessageBox.Show(Window,mod.Name+"   "+mod.Version+" → "+v+"\n更新所选模组及关联组件，保留 config.json，其他旧文件移入备份。请先退出游戏。\n"+mod.Folder,"确认安装可信模组",MessageBoxButton.OKCancel)==MessageBoxResult.OK)));
             if (backup == null) return;
             await RefreshUpdatedMod(mod);
-            Dialog("更新完成","旧版已加入回收站，可随时恢复。\n"+backup,null,null);
+            bool checkZh=ModScanner.Scan(backup).Mods.Any(m=>File.Exists(ZhFile(m.Folder)));
+            Dialog("更新完成","旧版已加入回收站，可随时恢复。\n"+
+                (checkZh?"请核对汉化是否兼容新版本，必要时点「汉化」更新补丁。\n":"")+backup,null,null);
         }
         finally { if (temporary) File.Delete(zip); }
     }
@@ -292,6 +310,7 @@ partial class Manager
             Directory.CreateDirectory(Path.GetDirectoryName(target));
             if (Directory.Exists(target)) Directory.Delete(target,false);
             Directory.Move(Path.Combine(hold,i.ToString()),target);
+            CarryTranslation(old[i],target);
             string config=Path.Combine(old[i].Folder,"config.json");
             if (File.Exists(config)) File.Copy(config,Path.Combine(target,"config.json"),true);
         }
@@ -499,6 +518,7 @@ partial class Manager
             if (System.Diagnostics.Process.GetProcessesByName("StardewModdingAPI").Length>0) throw new IOException("请先退出 SMAPI");
             var current=ModScanner.Scan(mod.Folder).Mods.Single();
             if (current.Id!=mod.Id || current.Version!=mod.Version) throw new IOException("原模组已变化，请刷新");
+            CarryTranslation(current,folder);
             string config=Path.Combine(mod.Folder,"config.json");
             if (File.Exists(config)) File.Copy(config,Path.Combine(folder,"config.json"),true);
             SwapBundle(mod.Folder,folder,backup,replace,()=>VerifyInstalled(mod.Folder,new[]{current},parts));

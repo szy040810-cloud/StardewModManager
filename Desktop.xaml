@@ -236,7 +236,7 @@
          <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="150"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
           <CheckBox IsChecked="{Binding Chosen,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding Choice}" VerticalAlignment="Center" Margin="0,0,12,0" AutomationProperties.Name="{Binding Title}"/>
-          <DockPanel Grid.Column="1"><Button DockPanel.Dock="Right" Tag="Pencil" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE70F;" Background="Transparent" Padding="8,4" Margin="4,-3,8,-3" ToolTip="编辑备注名与标签，查看所属整合包" AutomationProperties.Name="编辑备注名与标签"/><Border Background="#267454" CornerRadius="4" Padding="5,1" Margin="0,0,6,0"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsNew}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><TextBlock Text="新" Foreground="White" FontSize="12"/></Border><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/></DockPanel>
+          <DockPanel Grid.Column="1"><Button DockPanel.Dock="Right" Tag="Pencil" FontFamily="Segoe MDL2 Assets" FontSize="14" Content="&#xE70F;" Background="Transparent" Padding="8,4" Margin="4,-3,8,-3" ToolTip="编辑备注名与标签，查看所属整合包" AutomationProperties.Name="编辑备注名与标签"/><Border Background="#267454" CornerRadius="4" Padding="5,1" Margin="0,0,6,0"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsNew}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style><TextBlock Text="新" Foreground="White" FontSize="12"/></Border><TextBlock DockPanel.Dock="Right" Text="{Binding Chinese}" Foreground="#267454" FontSize="12" VerticalAlignment="Center" Margin="4,0,2,0" ToolTip="有中文表示检测到中文文件。已汉化表示由管理器安装。更新本体后请核对汉化兼容性。"/><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/></DockPanel>
           <Grid Grid.Column="2">
   <TextBlock Grid.Column="2" Text="{Binding Version}" ToolTip="{Binding Version}" Foreground="#297058" TextTrimming="CharacterEllipsis"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding Result}" Value="有可用更新"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -252,7 +252,7 @@
        <TextBlock Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#647D71"/>
       </Grid>
       <Border Grid.Row="3" Background="#F4F7F2" CornerRadius="6" Padding="12,9" Margin="0,10,0,12">
-       <DockPanel><Button Name="OpenModFolder" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0" Content="打开文件夹" ToolTip="打开当前选中的模组目录"/><ScrollViewer MaxHeight="76" VerticalScrollBarVisibility="Auto"><TextBlock Name="Details" TextWrapping="Wrap" FontSize="13" Foreground="#426356"/></ScrollViewer></DockPanel>
+       <DockPanel><Button Name="ZhManage" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0" Content="汉化" ToolTip="安装、更新或卸载当前库的中文补丁"/><Button Name="OpenModFolder" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0" Content="打开文件夹" ToolTip="打开当前选中的模组目录"/><ScrollViewer MaxHeight="76" VerticalScrollBarVisibility="Auto"><TextBlock Name="Details" TextWrapping="Wrap" FontSize="13" Foreground="#426356"/></ScrollViewer></DockPanel>
       </Border>
 
       <DockPanel Name="LibraryStart" Grid.Row="4" Visibility="Collapsed">
@@ -270,6 +270,21 @@
     <Button Name="AppUpdate" DockPanel.Dock="Right" Content="检查更新" Padding="10,4" Margin="0,4" ToolTip="检查管理器新版本"/>
     <TextBlock Name="Status" Margin="26,0" FontSize="13" VerticalAlignment="Center" Foreground="#426356" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
    </DockPanel>
+  </Grid>
+  <Grid Name="ZhLayer" Background="#880F3029" Visibility="Collapsed">
+   <Border Width="560" VerticalAlignment="Center" Background="White" CornerRadius="12" Padding="22">
+    <StackPanel>
+     <TextBlock Name="ZhTitle" FontSize="19" FontWeight="Bold"/>
+     <ScrollViewer MaxHeight="108" VerticalScrollBarVisibility="Auto" Margin="0,8,0,4"><TextBlock Name="ZhHint" Foreground="#426356" TextWrapping="Wrap" LineHeight="21"/></ScrollViewer>
+     <ScrollViewer MaxHeight="206" VerticalScrollBarVisibility="Auto"><StackPanel Name="ZhRows"/></ScrollViewer>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button Name="ZhClose" Content="取消" Margin="0,0,8,0"/>
+      <Button Name="ZhRemove" Content="卸载汉化" Foreground="#A33731" Background="#FCEAE7" Margin="0,0,8,0"/>
+      <Button Name="ZhPick" Content="安装或更新汉化" Style="{StaticResource Primary}"/>
+      <Button Name="ZhApply" Content="确认安装" Style="{StaticResource Primary}"/>
+     </StackPanel>
+    </StackPanel>
+   </Border>
   </Grid>
   <Grid Name="UpgradeLayer" Background="#880F3029" Visibility="Collapsed">
    <Border Width="436" VerticalAlignment="Center" Background="White" CornerRadius="12" Padding="24">

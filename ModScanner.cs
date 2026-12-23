@@ -56,7 +56,7 @@ class ModScanner
     }
 
     // Remove comments and trailing commas only outside quoted strings.
-    static string Clean(string text)
+    internal static string Clean(string text)
     {
         var result = new StringBuilder();
         bool quoted = false;

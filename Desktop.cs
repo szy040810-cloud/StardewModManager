@@ -35,6 +35,7 @@ class ModRow
     internal string[] Label = new[] { "", "" };
     public bool SameName;
     public string Title { get { return (Label[0] == "" ? (SameName ? Path.GetFileName(Mod.Folder) : Mod.Name) : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
+    public string Chinese { get; set; }
     public bool IsNew { get; set; }
     public string Result { get; set; }
     public string LocalVersion { get { return Mod.Version; } }
@@ -565,6 +566,7 @@ partial class Manager
             Text("Status", "已保存此游戏路径。");
         }); };
         Btn("Library").Click += delegate { Run(() => ShowMods(null)); };
+        WireZh();
         Btn("OpenModFolder").Click += delegate {
             var row = mods.SelectedItem as ModRow;
             if (row == null) { Text("Status","请先选择模组"); return; }
@@ -840,8 +842,9 @@ partial class Manager
         if (scan.Errors.Count > 0) ShowFailure(new InvalidDataException("读取异常 "+scan.Errors.Count+" 项。关闭后可点「读取异常」查看。\n"+scan.Errors.First()));
         labels = ReadLabels(labelFile);
         var modNames = scan.Mods.ToLookup(m=>m.Name,StringComparer.OrdinalIgnoreCase);
+        var translations = await Task.Run(()=>scan.Mods.ToDictionary(m=>m,m=>ZhStatus(m)));
         rows = scan.Mods.OrderBy(m => recentFolders.Contains(m.Folder) ? recentFolders.IndexOf(m.Folder) : Int32.MaxValue)
-            .Select(m => new ModRow { Mod = m, SameName = modNames[m.Name].Count()>1, IsNew = recentFolders.Contains(m.Folder),
+            .Select(m => new ModRow { Mod = m, Chinese = translations[m], SameName = modNames[m.Name].Count()>1, IsNew = recentFolders.Contains(m.Folder),
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
         await UpdateMembershipFilter();
@@ -1268,7 +1271,7 @@ partial class Manager
         var row = mods.SelectedItem as ModRow;
         if (row == null) return;
         var m = row.Mod;
-        Text("Details", m.Name + "  ·  " + m.Id + "   ·   " + m.Folder + "\n" + m.Description +
+        Text("Details", (String.IsNullOrEmpty(row.Chinese) ? "" : row.Chinese+"  ·  ") + m.Name + "  ·  " + m.Id + "   ·   " + m.Folder + "\n" + m.Description +
             String.Concat(m.Dependencies.Select(d => "\n" + (d.Host ? "宿主" : d.Required ? "必需" : "可选") +
                 "  " + d.Id + (d.Minimum == "" ? "" : " ≥ " + d.Minimum))));
     }
