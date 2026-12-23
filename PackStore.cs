@@ -103,16 +103,24 @@ class PackStore
         return result;
     }
 
+    internal static bool LongPathsEnabled { get; set; }
+    internal static string LongPath(string path)
+    {
+        if (!LongPathsEnabled || path.StartsWith(@"\\?\") || !Path.IsPathRooted(path)) return path;
+        if (path.StartsWith(@"\\")) return @"\\?\UNC\"+path.Substring(2);
+        return path[1]==':' ? @"\\?\"+path : path;
+    }
+
     static void CopyTree(string source, string target, bool top)
     {
         RejectLink(source);
         if (!top && File.Exists(Path.Combine(source, "manifest.json")))
             throw new InvalidDataException("模组内部还有独立清单，请先检查目录：" + source);
-        Directory.CreateDirectory(target);
+        Directory.CreateDirectory(LongPath(target));
         foreach (var file in Directory.GetFiles(source))
         {
             RejectLink(file);
-            File.Copy(file, Path.Combine(target, Path.GetFileName(file)));
+            File.Copy(LongPath(file), LongPath(Path.Combine(target, Path.GetFileName(file))));
         }
         foreach (var child in Directory.GetDirectories(source))
             CopyTree(child, Path.Combine(target, Path.GetFileName(child)), false);
@@ -162,7 +170,7 @@ class PackStore
                 var folder = (++number).ToString("D3") + "-" + Path.GetFileName(mod.Folder);
                 CopyTree(mod.Folder, Path.Combine(output, folder), true);
             }
-            var actual = Validate(output);
+            var actual = Validate(LongPath(output));
             if (!new HashSet<string>(selection.Select(m => m.Id), Ids).SetEquals(actual.Mods.Select(m => m.Id)))
                 throw new InvalidDataException("复制后的清单与选择不符");
             string roster = new System.Web.Script.Serialization.JavaScriptSerializer()
@@ -172,7 +180,7 @@ class PackStore
         }
         finally
         {
-            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            if (Directory.Exists(stage)) Directory.Delete(LongPath(stage), true);
         }
     }
 
@@ -277,7 +285,7 @@ class PackStore
             if ((node.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("不能删除链接目录");
             foreach (var child in node.GetDirectories()) queue.Push(child);
         }
-        Directory.Delete(folder.FullName, true);
+        Directory.Delete(LongPath(folder.FullName), true);
     }
 
     public void Restore(string token, string name)
@@ -373,7 +381,7 @@ class PackStore
                 if (Directory.Exists(path)) throw new IOException("模组目录重名：" + folder);
                 CopyTree(mod.Folder, path, true);
             }
-            var actual = Validate(output);
+            var actual = Validate(LongPath(output));
             if (!new HashSet<string>(selection.Select(m => m.Id), Ids).SetEquals(actual.Mods.Select(m => m.Id)))
                 throw new InvalidDataException("模组清单已变化，请重新扫描");
             File.WriteAllText(Path.Combine(stage, "selection.json"),
@@ -383,7 +391,7 @@ class PackStore
             try { Directory.Move(stage, dest); }
             catch { if (replace) Directory.Move(backup, source); throw; }
         }
-        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+        finally { if (Directory.Exists(stage)) Directory.Delete(LongPath(stage), true); }
         return replace ? backup : null;
     }
 }

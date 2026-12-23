@@ -249,6 +249,7 @@ partial class Manager
             try
             {
                 await Task.Run(()=> {
+                    if (store.Library().Mods.Any(m=>String.Equals(m.Id,item.Id,StringComparison.OrdinalIgnoreCase))) return;
                     string zip=MockShareDownload == null ? DownloadMod(item.Nexus,null,item.Version) : MockShareDownload(item.Nexus,item.Version);
                     try { InstallShared(item,zip); }
                     finally { File.Delete(zip); }

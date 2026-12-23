@@ -244,6 +244,7 @@ class DesktopTests
         }
         if (!live)
         {
+            MultiZipTests();
             string sandbox=Directory.CreateDirectory(Path.Combine(root,"upgrade-test")).FullName;
             string old=Directory.CreateDirectory(Path.Combine(sandbox,"Old")).FullName;
             string fresh=Directory.CreateDirectory(Path.Combine(sandbox,"New")).FullName;
@@ -317,6 +318,23 @@ class DesktopTests
             Assert(list.Items.Count == 3, "summary reset");
             await Press("Refresh");
         }
+        if (!live)
+        {
+            var update = ui.Get<Button>("AppUpdate");
+            await ui.CheckAppVersion(false, () => Manager.DisplayAppVersion);
+            Assert(update.Content.ToString()=="检查更新","app current version");
+            await ui.CheckAppVersion(false, () => { throw new IOException(); });
+            Assert(update.IsEnabled && update.Content.ToString()=="检查更新","app offline retry");
+            await ui.CheckAppVersion(true, () => "v99.1");
+            Assert(update.Content.ToString()=="下载新版 v99.1","app newer release");
+            await ui.CheckAppVersion(false, () => Manager.DisplayAppVersion);
+            ui.ShowFailure(new IOException("mock private detail"));
+            Assert(ui.Get<Button>("Feedback").IsVisible && ui.Get<Button>("DismissError").IsVisible,"error modal buttons");
+            await Press("DismissError");
+            Assert(!ui.Get<Button>("Feedback").IsVisible && ui.Get<Grid>("Shell").IsEnabled,"error close restores shell");
+            string feedback=Uri.UnescapeDataString(Manager.FeedbackUrl("IOException"));
+            Assert(feedback.Contains("/issues/new?") && feedback.Contains(Manager.DisplayAppVersion) && feedback.Contains("复现步骤"),"feedback template");
+        }
         Snapshot("library");
         Assert(ui.Get<Button>("ImportMods").IsVisible, "import available in library");
         string name = live ? "桌面验证" : "模拟 休闲";
@@ -336,6 +354,7 @@ class DesktopTests
         editor.Text = "{";
         await Press("Accept");
         Assert(editor.IsVisible && ui.Get<TextBlock>("Warning").Text.Length > 0, "reject invalid config");
+            await Press("DismissError");
         editor.Text = config;
         await Press("Accept");
         Assert(!editor.IsVisible, "save config");
@@ -352,6 +371,7 @@ class DesktopTests
             await Press("Accept");
             Assert(editor.IsVisible && ui.Get<TextBlock>("Warning").Text.Contains("外部") &&
                 File.ReadAllText(file).Contains(":8"), "external edit protected");
+            await Press("DismissError");
             await Press("Cancel");
             await Press("Library");
             var toggle = ui.Get<CheckBox>("Unassigned");
@@ -409,6 +429,7 @@ class DesktopTests
             pick("Sample.Core").IsChecked = false;
             await Press("Apply");
             Assert(ui.Get<TextBlock>("ManageError").Text.Contains("前置"), "required removal blocked");
+            await Press("DismissError");
             pick("Sample.Core").IsChecked = true;
             pick("Sample.Farm").IsChecked = false;
             pick("Sample.Fishing").IsChecked = true;
@@ -441,6 +462,7 @@ class DesktopTests
             ((Button)conflict.Children[0]).RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
             await WaitReady();
             Assert(ui.Get<TextBlock>("ManageError").Text.Contains("占用"), "restore collision blocked");
+            await Press("DismissError");
             target.Text = "已恢复";
             await Press("Restore");
             Assert(ui.Get<TextBlock>("Heading").Text == "已恢复", "restore as new name");
@@ -526,6 +548,37 @@ class DesktopTests
             Assert(((ModRow)list.Items[0]).Mod.Id=="Sample.More" && !ui.Get<System.Windows.Controls.Grid>("LabelLayer").IsVisible &&
                 ui.Get<TextBox>("Editor").Text.Contains("已存在"), "batch import skips duplicate and pins new rows");
             await Press("Cancel");
+            var priorRow = list.Items.Cast<ModRow>().Single(r=>r.Mod.Id=="Sample.Update");
+            string changedDir=Directory.CreateDirectory(Path.Combine(root,"renamed-upgrade")).FullName;
+            File.Copy(Path.Combine(freshDir,"Demo.dll"),Path.Combine(changedDir,"Demo.dll"));
+            File.WriteAllText(Path.Combine(changedDir,"manifest.json"),File.ReadAllText(manifestPath).Replace("Sample.More","Sample.Update").Replace("2.0.0","3.0.0"));
+            string changedZip=Path.Combine(root,"renamed-upgrade.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(changedDir,changedZip,System.IO.Compression.CompressionLevel.Fastest,true);
+            Manager.InstallZip(priorRow.Mod,changedZip,v=>true);
+            ui.Get<CheckBox>("OnlyUpdates").IsChecked=true;
+            await ui.RefreshUpdatedMod(priorRow.Mod);
+            var afterRow=(ModRow)list.SelectedItem;
+            Assert(afterRow.Mod.Id=="Sample.Update" && afterRow.Mod.Version=="3.0.0" &&
+                Manager.ResolveFolder(afterRow.Mod)==priorRow.Mod.Folder &&
+                ui.Get<TextBlock>("Details").Text.Contains(priorRow.Mod.Folder),"folder selected after filtered update");
+            var isolated = new PackStore(Path.Combine(game,"Mods"),Path.Combine(root,"folder-launch-test"));
+            isolated.Create("FolderTest",new[]{"Sample.Update"});
+            var packCopy=isolated.Inspect("FolderTest").Mods.Single();
+            string cfg=Path.Combine(packCopy.Folder,"config.json");
+            File.WriteAllText(cfg,"{\"value\":42}");
+            File.WriteAllText(Path.Combine(changedDir,"manifest.json"),File.ReadAllText(Path.Combine(changedDir,"manifest.json")).Replace("3.0.0","4.0.0"));
+            string packZip=Path.Combine(root,"pack-update.zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(changedDir,packZip,System.IO.Compression.CompressionLevel.Fastest,true);
+            Manager.InstallZip(packCopy,packZip,v=>true);
+            var reloaded=isolated.Inspect("FolderTest").Mods.Single();
+            Assert(Manager.ResolveFolder(reloaded)==packCopy.Folder && reloaded.Version=="4.0.0" &&
+                isolated.ConfigPath("FolderTest","Sample.Update")==cfg && File.ReadAllText(cfg)=="{\"value\":42}" &&
+                isolated.Library().Mods.Single(m=>m.Id=="Sample.Update").Version=="3.0.0","folder pack config stays isolated");
+            using (var proc=GameLauncher.Start(isolated,"FolderTest"))
+            {
+                Assert(proc.WaitForExit(10000) && proc.ExitCode==0 &&
+                    File.ReadAllLines(Path.Combine(game,"received.txt"))[2]==isolated.ModsPath("FolderTest"),"folder launch after upgrade");
+            }
             string sharedCode = ui.EncodePack(name);
             var decoded = Manager.DecodePack(sharedCode);
             Assert(decoded.Mods.Any(m=>m.Id=="Sample.Core") && sharedCode.StartsWith("SMM1-"),"share roundtrip");
@@ -577,6 +630,162 @@ class DesktopTests
         }
     }
 
+    static void GeneralArchiveTests(string dir)
+    {
+        string home=Directory.CreateDirectory(Path.Combine(dir,"Generic")).FullName;
+        string library=Directory.CreateDirectory(Path.Combine(home,"Mods")).FullName;
+        string content=Directory.CreateDirectory(Path.Combine(home,"source")).FullName;
+        var ids=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Action<string,string,string> write=(folder,id,extra)=>{
+            string path=Directory.CreateDirectory(Path.Combine(content,folder)).FullName;
+            File.WriteAllText(Path.Combine(path,"manifest.json"),
+                "{\"Name\":\"Demo\",\"Version\":\"1.0\",\"UniqueID\":\""+id+"\""+extra+"}");
+        };
+        Func<string,string> zip=name=>{
+            string path=Path.Combine(home,name+".zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(content,path);
+            return path;
+        };
+        string cp=",\"ContentPackFor\":{\"UniqueID\":\"External.Host\"}";
+        write(@"Mods\A\Example","One.Content",cp);
+        write(@"Mods\B\Example","Two.Content",cp+",\"Dependencies\":[{\"UniqueID\":\"One.Content\",\"IsRequired\":false}]");
+        write(@"Mods\C\Lib","Internal.Framework","");
+        write(@"Mods\C\Assets","Internal.Content",",\"ContentPackFor\":{\"UniqueID\":\"Internal.Framework\"}");
+        write(@"Mods\C\Patch","Internal.Patch",",\"Dependencies\":[{\"UniqueID\":\"internal.content\"}]");
+        string mixed=zip("collection");
+        int moves=0;
+        bool failed=false;
+        try
+        {
+            Manager.AddArchive(library,mixed,ids,null,null,(fromPath,toPath)=>{
+                if (++moves==2) throw new IOException("locked");
+                Directory.Move(fromPath,toPath);
+            });
+        }
+        catch (IOException) { failed=true; }
+        Assert(failed && moves==2 && !Directory.EnumerateDirectories(library).Any() && ids.Count==0,"generic rollback across groups");
+        var imported=Manager.AddArchive(library,mixed,ids);
+        var scan=ModScanner.Scan(library);
+        Assert(imported.Length==5 && scan.Mods.Count==5 && Directory.GetDirectories(library).Length==3,"generic host transitive and optional grouping");
+        Assert(scan.Mods.Where(m=>m.Id.EndsWith(".Content") && !m.Id.StartsWith("Internal")).All(m=>Path.GetDirectoryName(m.Folder)==library),
+            "generic external host and same folder names independent");
+        var selected=scan.Mods.Single(m=>m.Id=="One.Content");
+        var manifest=Path.Combine(content,@"Mods\A\Example\manifest.json");
+        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("1.0","1.1"));
+        Manager.InstallZip(selected,zip("changed"),v=>true);
+        Assert(ModScanner.Scan(library).Mods.Single(m=>m.Version=="1.1").Id=="One.Content","generic update isolates independent mod");
+        string second=Directory.CreateDirectory(Path.Combine(home,"second")).FullName;
+        var known=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Manager.AddArchive(second,mixed,known,"Internal.Patch");
+        Assert(known.Count==3 && known.Contains("Internal.Framework"),"generic shared archive excludes unrelated mods");
+        int warnings=0;
+        var rest=Manager.AddArchive(second,mixed,known,null,msg=>warnings++);
+        Assert(rest.Length==2 && warnings==1 && known.Count==5,"generic partial duplicate keeps existing group");
+        content=Directory.CreateDirectory(Path.Combine(home,"with-host")).FullName;
+        write("framework","Internal.Framework","");
+        write("content","Another.Addon",",\"ContentPackFor\":{\"UniqueID\":\"Internal.Framework\",\"MinimumVersion\":\"1.0.0\"}");
+        var existingHost=ModScanner.Scan(library).Mods.Single(m=>m.Id=="Internal.Framework");
+        File.WriteAllText(Path.Combine(existingHost.Folder,"config.json"),"custom");
+        var supplement=Manager.AddArchive(library,zip("with-host-release"),ids);
+        Assert(supplement.Length==1 && ids.Contains("Another.Addon") &&
+            File.ReadAllText(Path.Combine(existingHost.Folder,"config.json"))=="custom","generic reuse installed host preserves config");
+        var addon=ModScanner.Scan(library).Mods.Single(m=>m.Id=="Another.Addon");
+        string addonJson=Path.Combine(content,"content","manifest.json");
+        File.WriteAllText(addonJson,File.ReadAllText(addonJson).Replace("\"1.0\"","\"1.1\""));
+        Manager.InstallZip(addon,zip("addon-update"),v=>true);
+        Assert(ModScanner.Scan(library).Mods.Single(m=>m.Id=="Another.Addon").Version=="1.1" &&
+            File.ReadAllText(Path.Combine(existingHost.Folder,"config.json"))=="custom","generic update reuses existing host");
+        write("content","Higher.Addon",",\"ContentPackFor\":{\"UniqueID\":\"Internal.Framework\",\"MinimumVersion\":\"2.0.0\"}");
+        bool outdated=false;
+        try { Manager.AddArchive(library,zip("host-too-old"),ids); } catch(IOException) { outdated=true; }
+        Assert(outdated && !ids.Contains("Higher.Addon"),"generic outdated bundled host blocked");
+        content=Directory.CreateDirectory(Path.Combine(home,"nested")).FullName;
+        write("","Root.Mod","");
+        write(@"extras\child","Nested.Mod",",\"ContentPackFor\":{\"UniqueID\":\"Root.Mod\"}");
+        var nested=Manager.AddArchive(library,zip("nested-release"),ids);
+        Assert(nested.Length==2 && nested.All(path=>ModScanner.Scan(path).Mods.Count==1),"generic nested manifests separated");
+        write("alternative","ROOT.MOD","");
+        bool conflict=false;
+        try { Manager.AddArchive(second,zip("variants"),known); }
+        catch (InvalidDataException) { conflict=true; }
+        Assert(conflict && known.Count==5,"generic duplicate variants blocked");
+    }
+
+    static void MultiZipTests()
+    {
+        string dir=Directory.CreateDirectory(Path.Combine(root,"MultiTest")).FullName;
+        string library=Directory.CreateDirectory(Path.Combine(dir,"Mods")).FullName;
+        string src=Directory.CreateDirectory(Path.Combine(dir,"Bundle")).FullName;
+        var ids=new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string zip=Path.Combine(dir,"first.zip");
+        Action<string,string> make=(version,file)=>{
+            foreach (string id in new[]{"A","B"})
+            {
+                string leaf=version=="1.0" ? id : (id=="A" ? "B" : "nested/Renamed");
+                string path=Directory.CreateDirectory(Path.Combine(src,leaf)).FullName;
+                File.WriteAllText(Path.Combine(path,"manifest.json"),"{\"Name\":\"Demo\",\"UniqueID\":\"Demo."+id+"\",\"Version\":\""+version+"\",\"UpdateKeys\":[\"Nexus:12345\"],\"EntryDll\":\"demo.dll\"}");
+                File.WriteAllText(Path.Combine(path,"demo.dll"),"stub");
+            }
+            System.IO.Compression.ZipFile.CreateFromDirectory(src,file,System.IO.Compression.CompressionLevel.Fastest,true);
+        };
+        make("1.0",zip);
+        File.Delete(Path.Combine(src,"B","demo.dll"));
+        string broken=Path.Combine(dir,"broken.zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(src,broken);
+        bool invalidBundle=false;
+        try { Manager.AddArchive(library,broken,ids); } catch (InvalidDataException) { invalidBundle=true; }
+        Assert(invalidBundle && Directory.GetDirectories(library).Length==0 && ids.Count==0,"bundle missing DLL leaves no files");
+        ids.Add("Demo.B");
+        bool rejected=false;
+        try { Manager.AddArchive(library,zip,ids); } catch (IOException) { rejected=true; }
+        Assert(rejected && Directory.GetDirectories(library).Length==0,"bundle duplicate atomic");
+        ids.Clear();
+        var paths=Manager.AddArchive(library,zip,ids);
+        Assert(paths.Length==2 && paths.All(Directory.Exists),"bundle import");
+        foreach (var path in paths) File.WriteAllText(Path.Combine(path,"config.json"),path);
+        var old=ModScanner.Scan(library).Mods.First();
+        string newer=Path.Combine(dir,"new.zip");
+        src=Directory.CreateDirectory(Path.Combine(dir,"RenamedRoot")).FullName;
+        make("2.0",newer);
+        bool rolled=false;
+        try { Manager.InstallZip(old,newer,v=>true,(a,b)=>{throw new IOException("mock");}); }
+        catch (IOException) { rolled=true; }
+        Assert(rolled && ModScanner.Scan(library).Mods.Count(m=>m.Version=="1.0")==2,"bundle replacement rollback");
+        var before=ModScanner.Scan(library).Mods;
+        bool wrongPath=false;
+        try
+        {
+            Manager.InstallZip(old,newer,v=>true,(fromPath,toPath)=>{
+                Directory.Move(fromPath,toPath);
+                Directory.Move(Path.Combine(toPath,"A"),Path.Combine(toPath,"Wrong"));
+            });
+        }
+        catch (IOException) { wrongPath=true; }
+        Assert(wrongPath && before.All(m=>Manager.ResolveFolder(m)==m.Folder) && ModScanner.Scan(library).Mods.All(m=>m.Version=="1.0"),"folder mismatch rolls back");
+        Manager.InstallZip(old,newer,v=>true);
+        Assert(before.All(m=>Manager.ResolveFolder(m)==m.Folder),"folder binding follows ID despite renamed components");
+        Assert(ModScanner.Scan(library).Mods.Count(m=>m.Version=="2.0")==2 && paths.All(path=>File.ReadAllText(Path.Combine(path,"config.json"))==path),"bundle upgrade preserves configs");
+        Manager.ModBackups(library,"mock").Single().Apply(false);
+        Assert(ModScanner.Scan(library).Mods.Count(m=>m.Version=="1.0")==2,"bundle restore");
+        Assert(before.All(m=>Manager.ResolveFolder(m)==m.Folder),"folder binding after restore");
+        GeneralArchiveTests(dir);
+        string sve=Environment.GetEnvironmentVariable("SMM_TEST_SVE_ZIP");
+        if (String.IsNullOrEmpty(sve)) return;
+        var added=Manager.AddArchive(library,sve,ids);
+        var report=ModScanner.Scan(library);
+        Assert(added.Length==3 && report.Mods.Count(m=>m.Id.StartsWith("FlashShifter.") && m.Version=="1.15.11")==3 && report.Errors.Count==0,"SVE 1.15.11 original ZIP");
+        foreach (var host in new[]{"Pathoschild.ContentPatcher","Esca.FarmTypeManager"})
+        {
+            string folder=Directory.CreateDirectory(Path.Combine(library,host)).FullName;
+            File.WriteAllText(Path.Combine(folder,"manifest.json"),"{\"Name\":\"Stub\",\"UniqueID\":\""+host+"\",\"Version\":\"2.9.1\"}");
+        }
+        var packs=new PackStore(library,Path.Combine(dir,"Packs"));
+        packs.Create("SVE",new[]{"FlashShifter.StardewValleyExpandedCP"});
+        var check=packs.Inspect("SVE");
+        Assert(check.Mods.Count==5 && check.Missing.Count==0,"SVE transitive dependencies");
+        Directory.Delete(PackStore.LongPath(dir),true);
+    }
+
     static async Task ReadOnlyCheck()
     {
         await WaitReady();
@@ -597,6 +806,9 @@ class DesktopTests
     [STAThread]
     static int Main(string[] args)
     {
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+        PackStore.LongPathsEnabled = true;
         bool readOnly = args.Length == 1 && args[0] == "--check-local-membership";
         live = args.Length == 1 && args[0] == "--live";
         root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, (live ? "live-" : "mock-") + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));

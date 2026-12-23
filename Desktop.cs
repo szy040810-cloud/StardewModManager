@@ -18,9 +18,13 @@ class Desktop
     [STAThread]
     static void Main()
     {
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+        PackStore.LongPathsEnabled = true;
         var app = new Application();
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StardewModManager");
         var ui = new Manager(data, null);
+        ui.WireAppLinks();
         app.Run(ui.Window);
     }
 }
@@ -29,7 +33,8 @@ class ModRow
 {
     internal LocalMod Mod;
     internal string[] Label = new[] { "", "" };
-    public string Title { get { return (Label[0] == "" ? Mod.Name : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
+    public bool SameName;
+    public string Title { get { return (Label[0] == "" ? (SameName ? Path.GetFileName(Mod.Folder) : Mod.Name) : Label[0]) + (Label[1] == "" ? "" : "   #" + String.Join("  #", Label.Skip(1))); } }
     public bool IsNew { get; set; }
     public string Result { get; set; }
     public string LocalVersion { get { return Mod.Version; } }
@@ -393,6 +398,96 @@ partial class Manager
         Text("Empty", diagnostic ? (Get<TextBox>("ScanIssues").Text.Length == 0 ? "没有匹配的记录" : "") : shown.Count > 0 ? "" : rows.Count == 0 ? "暂无模组" : "没有匹配的模组");
     }
 
+    const string ProjectPage = "https://github.com/szy040810-cloud/StardewModManager";
+    const string LatestApi = "https://api.github.com/repos/szy040810-cloud/StardewModManager/releases/latest";
+    internal static readonly Version AppVersion = typeof(Manager).Assembly.GetName().Version;
+    internal static string DisplayAppVersion
+    {
+        get { return "v" + AppVersion.ToString(AppVersion.Revision > 0 ? 4 : AppVersion.Build > 0 ? 3 : 2); }
+    }
+
+    readonly List<UIElement> errorParents = new List<UIElement>();
+    string errorKind;
+    internal void ShowFailure(Exception ex)
+    {
+        if (!Window.IsEnabled)
+        {
+            Window.Dispatcher.BeginInvoke(new Action(() => { if (Window.IsEnabled) ShowFailure(ex); }));
+            return;
+        }
+        var layer=Get<Grid>("ErrorLayer");
+        if (layer.Visibility == Visibility.Visible) return;
+        errorKind=ex.GetType().Name;
+        Text("ErrorMessage",ex.Message);
+        foreach (UIElement child in ((Grid)layer.Parent).Children)
+            if (child!=layer && child.IsEnabled)
+            {
+                errorParents.Add(child);
+                child.IsEnabled=false;
+            }
+        Visible("ErrorLayer",true);
+        Btn("DismissError").Focus();
+    }
+
+    void DismissFailure()
+    {
+        Visible("ErrorLayer",false);
+        foreach (var child in errorParents) child.IsEnabled=true;
+        errorParents.Clear();
+    }
+
+    internal static string FeedbackUrl(string kind = "")
+    {
+        string body = "管理器版本 " + DisplayAppVersion + "\n异常类型 " + kind + "\n\n### 遇到了什么问题\n\n### 复现步骤\n1. \n2. \n\n### 预期结果\n\n### 实际结果或报错\n\n<!-- 公开提交前请移除密钥、账号和私人路径。 -->";
+        return ProjectPage + "/issues/new?title=" + Uri.EscapeDataString("[Bug] ") + "&body=" + Uri.EscapeDataString(body);
+    }
+
+    void OpenProjectPage(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { Dialog("无法打开浏览器", "请复制以下地址到浏览器：\n" + url, null, null); }
+    }
+
+    string newerTag;
+    internal async Task CheckAppVersion(bool manual, Func<string> readTag)
+    {
+        var button = Btn("AppUpdate");
+        if (!button.IsEnabled) return;
+        button.IsEnabled = false;
+        button.Content = "正在检查…";
+        try
+        {
+            string tag = await Task.Run(readTag);
+            Version parsed;
+            if (String.IsNullOrEmpty(tag) || !System.Text.RegularExpressions.Regex.IsMatch(tag, @"^[vV]?[0-9]+(\.[0-9]+){1,3}\z") ||
+                !Version.TryParse(tag.TrimStart('v','V'), out parsed)) throw new InvalidDataException();
+            newerTag = parsed > AppVersion ? "v"+parsed : null;
+            button.ToolTip = newerTag == null ? "管理器 "+DisplayAppVersion+" 已是最新版本" : "打开 GitHub 正式发布页下载新版";
+            if (manual && newerTag == null) Text("Status",button.ToolTip.ToString());
+        }
+        catch (Exception)
+        {
+            button.ToolTip = "暂时无法检查管理器更新，点击重试";
+            if (manual) Text("Status",button.ToolTip.ToString());
+        }
+        finally
+        {
+            button.Content = newerTag == null ? "检查更新" : "下载新版 " + newerTag;
+            button.IsEnabled = true;
+        }
+    }
+
+    internal void WireAppLinks()
+    {
+
+        Func<string> readTag = () => Fetch(LatestApi,null,"tag_name");
+        Btn("AppUpdate").Click += async delegate {
+            if (newerTag != null) OpenProjectPage(ProjectPage+"/releases/latest");
+            else await CheckAppVersion(true,readTag);
+        };
+        Window.ContentRendered += async delegate { await CheckAppVersion(false,readTag); };
+    }
+
     internal Manager(string data, string mockGame)
     {
         storage = Path.Combine(data, "Modpacks");
@@ -470,6 +565,16 @@ partial class Manager
             Text("Status", "已保存此游戏路径。");
         }); };
         Btn("Library").Click += delegate { Run(() => ShowMods(null)); };
+        Btn("OpenModFolder").Click += delegate {
+            var row = mods.SelectedItem as ModRow;
+            if (row == null) { Text("Status","请先选择模组"); return; }
+            try
+            {
+                var path=ResolveFolder(row.Mod);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute=true, Verb="open" });
+            }
+            catch (Exception ex) { ShowFailure(ex); }
+        };
         Btn("Refresh").Click += delegate { Run(() => ShowMods(pack)); };
         Btn("Batch").Click += delegate { BatchDialog(); };
         Btn("ImportMods").Click += delegate { Run(() => ImportArchives(PickArchives(true))); };
@@ -572,6 +677,11 @@ partial class Manager
         Btn("Trash").Click += delegate { Run(() => Manage(true)); };
         Btn("Back").Click += delegate { CloseManager(); };
         WireLogin();
+        Btn("DismissError").Click += delegate { DismissFailure(); };
+        Btn("Feedback").Click += delegate {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(FeedbackUrl(errorKind)) { UseShellExecute=true }); }
+            catch { Text("ErrorMessage","无法打开浏览器，请访问 "+ProjectPage+"/issues/new"); }
+        };
         WireSharing();
         RestoreNexus();
         foreach (var op in new[] { "Apply", "Rename", "Duplicate", "Archive", "Restore" })
@@ -615,7 +725,7 @@ partial class Manager
             else if (Get<Grid>("LabelLayer").IsVisible) Text("LabelError", ex.Message);
             else if (Get<Grid>("ManageLayer").IsVisible) Text("ManageError", ex.Message);
             else if (Get<Grid>("Shade").IsVisible) Text("Warning", ex.Message);
-            else Dialog("操作未完成", ex.Message, null, null);
+            ShowFailure(ex);
         }
         finally { Busy = false; Window.IsEnabled = true; }
     }
@@ -727,9 +837,11 @@ partial class Manager
         var scan = await Task.Run(() => library ? store.Library() : store.Inspect(name));
         Visible("ImportMods", library);
         SetSummary(scan);
+        if (scan.Errors.Count > 0) ShowFailure(new InvalidDataException("读取异常 "+scan.Errors.Count+" 项。关闭后可点「读取异常」查看。\n"+scan.Errors.First()));
         labels = ReadLabels(labelFile);
+        var modNames = scan.Mods.ToLookup(m=>m.Name,StringComparer.OrdinalIgnoreCase);
         rows = scan.Mods.OrderBy(m => recentFolders.Contains(m.Folder) ? recentFolders.IndexOf(m.Folder) : Int32.MaxValue)
-            .Select(m => new ModRow { Mod = m, IsNew = recentFolders.Contains(m.Folder),
+            .Select(m => new ModRow { Mod = m, SameName = modNames[m.Name].Count()>1, IsNew = recentFolders.Contains(m.Folder),
             Choice = library ? Visibility.Visible : Visibility.Collapsed }).ToList();
         Text("Empty", scan.Mods.Count == 0 ? "暂无模组，请检查游戏的 Mods 目录" : "");
         await UpdateMembershipFilter();
@@ -1142,6 +1254,13 @@ partial class Manager
         }
         lines.Insert(2, notices.Count == 0 ? "\n未匹配到可确认的新版" : "\n可更新\n" + String.Join("\n", notices.Distinct()));
         return String.Join(Environment.NewLine, lines);
+    }
+
+    internal static string ResolveFolder(LocalMod mod)
+    {
+        if (!Directory.Exists(mod.Folder) || !ModScanner.Scan(mod.Folder).Mods.Any(m=>SameLocation(m,mod)))
+            throw new IOException("原目录不存在或对应的模组已改变，请重新扫描。");
+        return mod.Folder;
     }
 
     void Describe()

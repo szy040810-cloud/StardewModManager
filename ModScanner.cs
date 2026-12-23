@@ -15,7 +15,7 @@ class Requirement
 class LocalMod
 {
     public string[] Sources = new string[0];
-    public string Name, Author, Version, Description, Id, Folder;
+    public string Name, Author, Version, Description, Id, Folder, EntryDll;
     public List<Requirement> Dependencies = new List<Requirement>();
 }
 
@@ -90,6 +90,7 @@ class ModScanner
         return result.ToString();
     }
 
+    public readonly List<string> BundleBackups = new List<string>();
     public readonly List<LocalMod> Backups = new List<LocalMod>();
 
     static LocalMod Read(FileInfo file)
@@ -98,7 +99,7 @@ class ModScanner
         var json = Clean(File.ReadAllText(file.FullName, new UTF8Encoding(false, true)));
         var map = ObjectMap(new JavaScriptSerializer { RecursionLimit = 48 }.DeserializeObject(json));
         var mod = new LocalMod { Folder = file.DirectoryName, Name = Field(map, "Name", true),
-            Author = Field(map, "Author"), Version = Field(map, "Version", true),
+            EntryDll = map.ContainsKey("EntryDll") ? Field(map,"EntryDll",true) : null, Author = Field(map, "Author"), Version = Field(map, "Version", true),
             Description = Field(map, "Description"), Id = Field(map, "UniqueID", true) };
         object value;
         if (map.TryGetValue("UpdateKeys", out value) && value is object[])
@@ -134,6 +135,11 @@ class ModScanner
                     {
                         try
                         {
+                            if (File.Exists(Path.Combine(child.FullName,".smm-components.json")))
+                            {
+                                report.BundleBackups.Add(child.FullName);
+                                continue;
+                            }
                             var manifest = new FileInfo(Path.Combine(child.FullName,"manifest.json"));
                             if (manifest.Exists && (manifest.Attributes & FileAttributes.ReparsePoint) == 0)
                             {

@@ -56,7 +56,7 @@ partial class Manager
         }
     }
 
-    static LocalMod ExtractMod(string zip,string stage)
+    static LocalMod[] ExtractMods(string zip,string stage)
     {
         using (var archive=ZipFile.OpenRead(zip))
         {
@@ -71,6 +71,7 @@ partial class Manager
                 string dest=Path.GetFullPath(Path.Combine(stage,path));
                 if (!dest.StartsWith(stage+"\\",StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
                 if (entry.Name.Length==0) continue;
+                dest=PackStore.LongPath(dest);
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 using (var output=new FileStream(dest,FileMode.CreateNew))
                 using (var input=entry.Open())
@@ -81,24 +82,36 @@ partial class Manager
                 }
             }
         }
-        var manifests=Directory.GetFiles(stage,"manifest.json",SearchOption.AllDirectories);
-        if (manifests.Length!=1) throw new InvalidDataException("请选择只包含一个模组的 ZIP");
-        string folder=Path.GetDirectoryName(manifests[0]);
-        var next=ModScanner.Scan(folder).Mods.Single();
-        var manifest = new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(manifests[0]));
-        var fields = new Dictionary<string,object>(manifest,StringComparer.OrdinalIgnoreCase);
-        object raw;
-        if (fields.TryGetValue("EntryDll",out raw))
+        if (Directory.GetFiles(PackStore.LongPath(stage),BundleMarker,SearchOption.AllDirectories).Length != 0)
+            throw new InvalidDataException("压缩包包含保留的管理器文件。");
+        var scan = ModScanner.Scan(stage);
+        if (scan.Errors.Count != 0) throw new InvalidDataException(scan.Errors[0]);
+        if (scan.Duplicates.Count != 0) throw new InvalidDataException("压缩包内存在重复 ID：" + scan.Duplicates[0]);
+        if (scan.Mods.Count == 0 || scan.Mods.Count != Directory.GetFiles(PackStore.LongPath(stage),"manifest.json",SearchOption.AllDirectories).Length)
+            throw new InvalidDataException("压缩包缺少可用清单或包含隐藏模组。");
+        foreach (var mod in scan.Mods)
         {
-            var entry = raw as string;
-            if (String.IsNullOrWhiteSpace(entry) || entry.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                !entry.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))
+            if (mod.EntryDll == null) continue;
+            string entry = mod.EntryDll;
+            if (entry.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !entry.EndsWith(".dll",StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("主 DLL 文件名无效，请检查更新包。");
-            var dll = new FileInfo(Path.Combine(folder,entry));
+            var dll = new FileInfo(Path.Combine(mod.Folder,entry));
             if (!dll.Exists || dll.Length == 0)
                 throw new InvalidDataException("更新包缺少主文件或文件为空：" + entry);
         }
-        return next;
+        return scan.Mods.ToArray();
+    }
+
+    const string BundleMarker = ".smm-components.json";
+
+    static string PrepareBundle(string stage,LocalMod[] parts)
+    {
+        string[] dirs = Directory.GetDirectories(stage);
+        string source = dirs.Length == 1 && Directory.GetFiles(stage).Length == 0 ? dirs[0] : stage;
+        if (Directory.GetFiles(source,BundleMarker,SearchOption.AllDirectories).Length != 0)
+            throw new InvalidDataException("压缩包包含保留的管理器文件。");
+        File.WriteAllText(Path.Combine(source,BundleMarker),new JavaScriptSerializer().Serialize(parts.Select(m=>m.Id).ToArray()));
+        return source;
     }
 
     readonly List<string> recentFolders = new List<string>();
@@ -117,27 +130,6 @@ partial class Manager
         return picker.FileNames;
     }
 
-    static string AddArchive(string root,string zip,HashSet<string> ids,string expected = null)
-    {
-        string stage = Directory.CreateDirectory(Path.Combine(root,".smm-import-"+Guid.NewGuid().ToString("N"))).FullName;
-        try
-        {
-            var next = ExtractMod(zip,stage);
-            if (expected != null && !String.Equals(expected,next.Id,StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("ZIP 中的模组 ID 不匹配，未安装。");
-            if (ids.Contains(next.Id)) throw new IOException("已存在 " + next.Id + "，请使用更新功能");
-            string leaf = next.Folder == stage ? next.Id : Path.GetFileName(next.Folder);
-            if (String.IsNullOrWhiteSpace(leaf) || leaf.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || leaf.StartsWith(".") || leaf.Trim() != leaf || leaf.EndsWith("."))
-                throw new InvalidDataException("模组目录名无效");
-            string dest = Path.Combine(root,leaf);
-            if (Directory.Exists(dest) || File.Exists(dest)) throw new IOException("已存在同名文件夹或文件");
-            Directory.Move(next.Folder,dest);
-            ids.Add(next.Id);
-            return dest;
-        }
-        finally { if (Directory.Exists(stage)) Directory.Delete(stage,true); }
-    }
-
     internal async Task ImportArchives(string[] paths)
     {
         if (paths.Length == 0 || pack != null || game == null) return;
@@ -151,7 +143,7 @@ partial class Manager
             var ids = new HashSet<string>(ModScanner.Scan(root).Mods.Select(m => m.Id),StringComparer.OrdinalIgnoreCase);
             foreach (var file in paths)
             {
-                try { added.Add(AddArchive(root,file,ids)); }
+                try { added.AddRange(AddArchive(root,file,ids,null,reason => errors.Add(Path.GetFileName(file)+" · "+reason))); }
                 catch (Exception ex) { errors.Add(Path.GetFileName(file)+"  ·  "+ex.Message); }
             }
         });
@@ -165,7 +157,7 @@ partial class Manager
             await ShowMods(null);
             mods.SelectedIndex = 0;
             if (mods.SelectedItem != null) mods.ScrollIntoView(mods.SelectedItem);
-            if (paths.Length == 1 && mods.SelectedItem != null && ((ModRow)mods.SelectedItem).Mod.Folder == added[0])
+            if (errors.Count == 0 && paths.Length == 1 && added.Count == 1 && mods.SelectedItem != null && ((ModRow)mods.SelectedItem).Mod.Folder == added[0])
                 await OpenLabels();
         }
         string status = "已导入 " + added.Count + " 个模组";
@@ -229,12 +221,141 @@ partial class Manager
             }
             CloseUpgrade();
             string backup = await Task.Run(()=> InstallZip(mod,zip,v => Window.Dispatcher.Invoke<bool>(() =>
-                MessageBox.Show(Window,mod.Name+"   "+mod.Version+" → "+v+"\n仅更新以下目录，保留 config.json，其他旧文件移入备份。请先退出游戏。\n"+mod.Folder,"确认安装可信模组",MessageBoxButton.OKCancel)==MessageBoxResult.OK)));
+                MessageBox.Show(Window,mod.Name+"   "+mod.Version+" → "+v+"\n更新所选模组及关联组件，保留 config.json，其他旧文件移入备份。请先退出游戏。\n"+mod.Folder,"确认安装可信模组",MessageBoxButton.OKCancel)==MessageBoxResult.OK)));
             if (backup == null) return;
-            await ShowMods(pack);
+            await RefreshUpdatedMod(mod);
             Dialog("更新完成","旧版已加入回收站，可随时恢复。\n"+backup,null,null);
         }
         finally { if (temporary) File.Delete(zip); }
+    }
+
+    static LocalMod[] ReadBundle(string path)
+    {
+        var marker = new FileInfo(Path.Combine(path,BundleMarker));
+        if (!marker.Exists || marker.Length>2097152) throw new IOException("未找到组件关联，请从本地库更新原始多组件包。");
+        for (var p=marker.Directory;p!=null;p=p.Parent)
+            if ((p.Attributes & FileAttributes.ReparsePoint)!=0) throw new IOException("不支持链接目录");
+        CheckTree(marker.Directory,false,true);
+        var ids = new JavaScriptSerializer().Deserialize<string[]>(File.ReadAllText(marker.FullName));
+        var scan = ModScanner.Scan(path);
+        if (ids==null || ids.Length<2 || scan.Errors.Count!=0 || scan.Duplicates.Count!=0 || scan.Skipped.Count!=0 ||
+            scan.Backups.Count!=0 || scan.BundleBackups.Count!=0 || !new HashSet<string>(ids,StringComparer.OrdinalIgnoreCase).SetEquals(scan.Mods.Select(m=>m.Id)))
+            throw new InvalidDataException("组件目录有变化，请检查后重试。");
+        return scan.Mods.ToArray();
+    }
+
+    internal async Task RefreshUpdatedMod(LocalMod prior)
+    {
+        Get<CheckBox>("OnlyUpdates").IsChecked=false;
+        await ShowMods(pack);
+        var match=rows.SingleOrDefault(r => SameLocation(r.Mod,prior));
+        if (match==null) throw new IOException("未能在原目录重新定位模组，请重新扫描："+prior.Folder);
+        if (!mods.Items.Contains(match))
+        {
+            Get<CheckBox>("Unassigned").IsChecked=false;
+            FilterRows();
+        }
+        mods.SelectedItem=match;
+        mods.ScrollIntoView(match);
+        Describe();
+    }
+
+    static bool SameLocation(LocalMod a,LocalMod b)
+    {
+        return String.Equals(a.Id,b.Id,StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(a.Folder,b.Folder,StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void VerifyInstalled(string root,LocalMod[] previous,LocalMod[] incoming)
+    {
+        var scan=ModScanner.Scan(root);
+        var expected=incoming.ToDictionary(m=>m.Id,StringComparer.OrdinalIgnoreCase);
+        if (scan.Errors.Count!=0 || scan.Mods.Count!=previous.Length ||
+            previous.Any(old=>!scan.Mods.Any(m=>SameLocation(old,m) && m.Version==expected[old.Id].Version)))
+            throw new IOException("更新后模组 ID、版本或目录不匹配，已取消替换。");
+    }
+
+    static void AlignComponents(string original,string incoming,string prepared,LocalMod[] old,
+        Dictionary<string,LocalMod> byId)
+    {
+        // Stage all moves first: a release may exchange two component directory names.
+        string hold=Path.Combine(incoming,".smm-layout-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(hold);
+        for (int i=0;i<old.Length;i++)
+        {
+            string path=incoming+byId[old[i].Id].Folder.Substring(prepared.Length);
+            Directory.Move(path,Path.Combine(hold,i.ToString()));
+        }
+        for (int i=0;i<old.Length;i++)
+        {
+            string target=incoming+old[i].Folder.Substring(original.Length);
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            if (Directory.Exists(target)) Directory.Delete(target,false);
+            Directory.Move(Path.Combine(hold,i.ToString()),target);
+            string config=Path.Combine(old[i].Folder,"config.json");
+            if (File.Exists(config)) File.Copy(config,Path.Combine(target,"config.json"),true);
+        }
+        Directory.Delete(hold,false);
+    }
+
+    static void SwapBundle(string current,string incoming,string backup,Action<string,string> replace,Action verify=null)
+    {
+        Directory.Move(current,backup);
+        bool moved=false;
+        try
+        {
+            if (replace==null) Directory.Move(incoming,current); else replace(incoming,current);
+            moved=true;
+            if (verify!=null) verify();
+        }
+        catch
+        {
+            try {
+                if (moved && Directory.Exists(current)) Directory.Move(current,incoming);
+                Directory.Move(backup,current);
+            }
+            catch { throw new IOException("请从此目录恢复旧版："+backup); }
+            throw;
+        }
+    }
+
+    static string UpdateBundle(LocalMod mod,string stage,string preparedGroup,LocalMod[] parts,Func<string,bool> confirm,Action<string,string> replace)
+    {
+        var group = new DirectoryInfo(mod.Folder).Parent;
+        while (group!=null && !group.Name.Equals("Mods",StringComparison.OrdinalIgnoreCase) && !File.Exists(Path.Combine(group.FullName,BundleMarker)))
+            group=group.Parent;
+        if (group==null || group.Parent==null || group.Name.Equals("Mods",StringComparison.OrdinalIgnoreCase))
+            throw new IOException("请在本地模组库中更新原始多组件包。");
+        string prepared=preparedGroup;
+        string incoming=Path.Combine(group.Parent.FullName,".smm-stage-"+Guid.NewGuid().ToString("N"));
+        Directory.Move(prepared,incoming);
+        try
+        {
+            if (Directory.Exists(stage)) Directory.Delete(PackStore.LongPath(stage),true);
+            var old=ReadBundle(group.FullName);
+            var byId=parts.ToDictionary(m=>m.Id,StringComparer.OrdinalIgnoreCase);
+            if (old.Length!=parts.Length || old.Any(m=>!byId.ContainsKey(m.Id)) ||
+                !old.Any(m=>m.Folder==mod.Folder && m.Id==mod.Id && m.Version==mod.Version))
+                throw new InvalidDataException("组件清单不匹配，未更新。");
+            bool changed=false;
+            foreach (var prior in old)
+            {
+                var next=byId[prior.Id];
+                if (prior.Version!=next.Version)
+                {
+                    if (CompareRelease(prior.Version,next.Version)!="有可用更新") throw new InvalidDataException("无法确认组件版本或发生降级。");
+                    changed=true;
+                }
+            }
+            if (!changed) throw new InvalidDataException("组件版本未提高。");
+            if (!confirm(byId[mod.Id].Version+"\n将一起更新 "+old.Length+" 个组件："+String.Join("、",old.Select(m=>m.Id)))) return null;
+            if (System.Diagnostics.Process.GetProcessesByName("StardewModdingAPI").Length>0) throw new IOException("请先退出 SMAPI");
+            AlignComponents(group.FullName,incoming,prepared,old,byId);
+            string backup=BackupPath(group.Parent.FullName);
+            SwapBundle(group.FullName,incoming,backup,replace,()=>VerifyInstalled(group.FullName,old,parts));
+            return backup;
+        }
+        finally { if (Directory.Exists(incoming)) Directory.Delete(PackStore.LongPath(incoming),true); }
     }
 
     static string BackupPath(string parent)
@@ -251,13 +372,29 @@ partial class Manager
         public void Apply(bool purge)
         {
             var scan = ModScanner.Scan(Root);
+            if (scan.BundleBackups.Contains(Key))
+            {
+                var bundle=ReadBundle(Key);
+                if (!bundle.Any(m=>m.Id==Backup.Id && m.Version==Backup.Version)) throw new IOException("备份已变化。");
+                if (purge) { Directory.Delete(PackStore.LongPath(Key),true); return; }
+                if (System.Diagnostics.Process.GetProcessesByName("StardewModdingAPI").Length>0) throw new IOException("请先退出 SMAPI");
+                var ids=new HashSet<string>(bundle.Select(m=>m.Id),StringComparer.OrdinalIgnoreCase);
+                var matches=scan.Mods.Where(m=>ids.Contains(m.Id)).ToArray();
+                var baseDir=Path.GetDirectoryName(Key);
+                var groups=Directory.GetDirectories(baseDir).Where(d=>!Path.GetFileName(d).StartsWith(".") &&
+                    File.Exists(Path.Combine(d,BundleMarker)) && matches.All(m=>m.Folder.StartsWith(d+"\\",StringComparison.OrdinalIgnoreCase))).ToArray();
+                if (groups.Length!=1 || matches.Length!=ids.Count || !ids.SetEquals(ReadBundle(groups[0]).Select(m=>m.Id)))
+                    throw new IOException("未找到唯一匹配的组件包，未恢复。");
+                SwapBundle(groups[0],Key,BackupPath(baseDir),null);
+                return;
+            }
             var saved = scan.Backups.SingleOrDefault(m => m.Folder == Key && m.Id == Backup.Id && m.Version == Backup.Version);
             if (saved == null) throw new IOException("备份已变化，请重新打开回收站。");
             var dir = new DirectoryInfo(Key);
             for (var parent=dir; parent!=null; parent=parent.Parent)
                 if ((parent.Attributes & FileAttributes.ReparsePoint)!=0) throw new IOException("不支持链接目录");
             CheckTree(dir);
-            if (purge) { Directory.Delete(Key,true); return; }
+            if (purge) { Directory.Delete(PackStore.LongPath(Key),true); return; }
             if (System.Diagnostics.Process.GetProcessesByName("StardewModdingAPI").Length>0)
                 throw new IOException("请先退出 SMAPI");
             var live = scan.Mods.Where(m => String.Equals(m.Id,saved.Id,StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -287,7 +424,19 @@ partial class Manager
 
     internal static IEnumerable<BinEntry> ModBackups(string root,string source)
     {
-        foreach (var mod in ModScanner.Scan(root).Backups)
+        var scan=ModScanner.Scan(root);
+        foreach (var key in scan.BundleBackups)
+        {
+            var group=ModScanner.Scan(key).Mods;
+            if (group.Count==0) continue;
+            long ticks;
+            DateTime when=DateTime.MinValue;
+            if (long.TryParse(Path.GetFileName(key).Substring(".smm-backup-".Length).Split('-')[0],out ticks) &&
+                ticks>0 && ticks<=DateTime.MaxValue.Ticks) when=new DateTime(ticks,DateTimeKind.Utc);
+            yield return new BinEntry { Key=key, Root=root, Backup=group[0], Time=when,
+                Title=group[0].Name+" v"+group[0].Version+" · "+group.Count+" 个组件 · "+source };
+        }
+        foreach (var mod in scan.Backups)
         {
             string leaf = Path.GetFileName(mod.Folder);
             long ticks;
@@ -307,13 +456,13 @@ partial class Manager
         return items.OrderByDescending(i => i.Time).ToList();
     }
 
-    static void CheckTree(DirectoryInfo d,bool nested=false)
+    static void CheckTree(DirectoryInfo d,bool nested=false,bool bundle=false)
     {
         foreach (var item in d.GetFileSystemInfos())
         {
             if ((item.Attributes & FileAttributes.ReparsePoint)!=0) throw new InvalidDataException("不支持链接目录");
-            if (item is DirectoryInfo) CheckTree((DirectoryInfo)item,true);
-            else if (item.Name.Equals("manifest.json",StringComparison.OrdinalIgnoreCase) && nested)
+            if (item is DirectoryInfo) CheckTree((DirectoryInfo)item,true,bundle);
+            else if (item.Name.Equals("manifest.json",StringComparison.OrdinalIgnoreCase) && nested && !bundle)
                 throw new InvalidDataException("包含子模组，已取消");
         }
     }
@@ -330,7 +479,19 @@ partial class Manager
         string backup=BackupPath(dir.Parent.FullName);
         try
         {
-            var next = ExtractMod(zip,stage);
+            var parent=BundleRoot(dir);
+            var scope=parent==null ? dir.Parent : parent.Parent;
+            var scan=ModScanner.Scan(scope.FullName);
+            var outside=new HashSet<string>(scan.Mods.Where(m=>parent==null
+                ? !String.Equals(m.Id,mod.Id,StringComparison.OrdinalIgnoreCase)
+                : !m.Folder.StartsWith(parent.FullName+"\\",StringComparison.OrdinalIgnoreCase)).Select(m=>m.Id),StringComparer.OrdinalIgnoreCase);
+            var plan=PlanArchive(zip,stage,parent==null ? null : Path.Combine(parent.FullName,BundleMarker),scope.FullName,outside);
+            var selected=plan.SingleOrDefault(g=>g.Parts.Any(m=>String.Equals(m.Id,mod.Id,StringComparison.OrdinalIgnoreCase)));
+            if (selected==null) throw new InvalidDataException("ZIP 中没有所选模组。");
+            var parts=selected.Parts;
+            if (parts.Length>1) return UpdateBundle(mod,stage,selected.Source,parts,confirm,replace);
+            if (parent!=null) throw new IOException("请使用包含全部关联组件的 ZIP 更新。");
+            var next = parts[0];
             string folder = next.Folder;
             if (!String.Equals(next.Id,mod.Id,StringComparison.OrdinalIgnoreCase) || CompareRelease(mod.Version,next.Version)!="有可用更新")
                 throw new InvalidDataException("模组 ID 不匹配或版本未提高");
@@ -340,16 +501,9 @@ partial class Manager
             if (current.Id!=mod.Id || current.Version!=mod.Version) throw new IOException("原模组已变化，请刷新");
             string config=Path.Combine(mod.Folder,"config.json");
             if (File.Exists(config)) File.Copy(config,Path.Combine(folder,"config.json"),true);
-            Directory.Move(mod.Folder,backup);
-            try { if (replace==null) Directory.Move(folder,mod.Folder); else replace(folder,mod.Folder); }
-            catch
-            {
-                try { Directory.Move(backup,mod.Folder); }
-                catch { throw new IOException("请从此目录恢复旧版："+backup); }
-                throw;
-            }
+            SwapBundle(mod.Folder,folder,backup,replace,()=>VerifyInstalled(mod.Folder,new[]{current},parts));
             return backup;
         }
-        finally { if (Directory.Exists(stage)) Directory.Delete(stage,true); }
+        finally { if (Directory.Exists(stage)) Directory.Delete(PackStore.LongPath(stage),true); }
     }
 }
