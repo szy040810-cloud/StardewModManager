@@ -284,7 +284,7 @@ partial class Manager
                 picker.Items.Add("未唯一匹配，请选择对应模组…");
                 foreach(var m in zhChoices)
                 {
-                    var label=m.Name+"  ·  "+m.Version+"  ·  "+m.Id+"  ["+Path.GetFileName(m.Folder)+"]";
+                    var label=Path.GetFileName(m.Folder)+"  ·  "+m.Version+"  ·  "+m.Id;
                     picker.Items.Add(new ComboBoxItem { Content=label,ToolTip=m.Folder });
                 }
                 picker.SelectedIndex=Array.IndexOf(zhChoices,target)+1;

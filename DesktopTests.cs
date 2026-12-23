@@ -635,7 +635,38 @@ class DesktopTests
             Assert(downloaded==1 && ui.Get<Button>("ShareFinish").IsEnabled,"share premium fills missing");
             await Press("ShareClose");
             await Press("Account");
+            await RealTranslationTest(list);
         }
+    }
+
+    // Opt-in, isolated end-to-end check using only locally supplied archives.
+    static async Task RealTranslationTest(ListBox list)
+    {
+        string baseZip=Environment.GetEnvironmentVariable("SMM_TEST_SVE_ZIP");
+        string zhZip=Environment.GetEnvironmentVariable("SMM_TEST_SVE_ZH_ZIP");
+        if (String.IsNullOrEmpty(zhZip) || String.IsNullOrEmpty(baseZip)) return;
+        await Press("Library");
+        await ui.ImportArchives(new[]{baseZip});
+        var installed=list.Items.Cast<ModRow>().Where(r=>r.Mod.Id.StartsWith("FlashShifter.")).ToList();
+        Assert(installed.Count==3 && installed.All(r=>r.Mod.Version=="1.15.11"),"SVE original desktop import");
+        await ui.ImportArchives(new[]{zhZip});
+        var panel=ui.Get<StackPanel>("ZhRows");
+        var boxes=panel.Children.OfType<ComboBox>().ToArray();
+        Assert(ui.Get<Grid>("ZhLayer").IsVisible && boxes.Length==2 && boxes.All(x=>x.SelectedIndex>0)
+            && boxes[0].SelectedIndex!=boxes[1].SelectedIndex && ui.Get<Button>("ZhApply").IsEnabled,
+            "SVE original Chinese preview with two targets");
+        for(int i=0;i<200 && panel.Children.OfType<TextBlock>().Any(b=>b.Text=="正在核对原文…");i++) await Task.Delay(50);
+        ui.Window.UpdateLayout();
+        Snapshot("sve-translation");
+        await Press("ZhApply");
+        var parts=Manager.ReadTranslations(zhZip);
+        foreach(var part in parts)
+        {
+            var target=installed.Single(r=>Path.GetFileName(r.Mod.Folder)==part.Folder);
+            Assert(target.Chinese=="已汉化" && File.ReadAllBytes(ZhPath(target.Mod)).SequenceEqual(part.Data),
+                "SVE original Chinese installed "+target.Mod.Id+" "+Manager.CheckCoverage(target.Mod,part.Data));
+        }
+        Assert(!File.Exists(ZhPath(installed.Single(r=>r.Mod.Id=="FlashShifter.SVE-FTM").Mod)),"SVE FTM unchanged");
     }
 
     static void GeneralArchiveTests(string dir)
