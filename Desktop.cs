@@ -10,8 +10,8 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyVersion("0.2.1.0")]
-[assembly: AssemblyFileVersion("0.2.1.0")]
+[assembly: AssemblyVersion("0.2.2.0")]
+[assembly: AssemblyFileVersion("0.2.2.0")]
 
 class Desktop
 {
